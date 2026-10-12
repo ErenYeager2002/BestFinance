@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+readonly frontend=/home/lee/bestfinance/source/console-finance
+readonly node=/home/lee/bestfinance/build-tools/node-v22.23.3-linux-x64/bin/node
+if [[ "$(id -un)" != lee ]]; then
+  echo 'Run this build as lee to preserve service-owned source files.' >&2
+  exit 1
+fi
+cd "$frontend"
+exec 9>"$frontend/.build.lock"
+flock -n 9 || { echo "Another canonical frontend build is active" >&2; exit 1; }
+"$node" node_modules/vitest/vitest.mjs run src/pages/Login/index.test.tsx src/pages/Hub/index.test.tsx src/api/modules/hub.test.ts src/pages/FinanceArFast
+"$node" --max-old-space-size=4096 - <<'JS'
+const ts = require("typescript");
+const loaded = ts.readConfigFile("tsconfig.app.json", ts.sys.readFile);
+if (loaded.error) throw new Error(ts.flattenDiagnosticMessageText(loaded.error.messageText, "\n"));
+loaded.config.exclude = ["src/**/*.test.ts", "src/**/*.test.tsx", "src/**/*.spec.ts", "src/**/*.spec.tsx", "src/test/**"];
+loaded.config.compilerOptions.incremental = false;
+const config = ts.parseJsonConfigFileContent(loaded.config, ts.sys, process.cwd());
+const program = ts.createProgram(config.fileNames, config.options);
+const errors = [...config.errors, ...ts.getPreEmitDiagnostics(program)];
+if (errors.length) {
+  console.error(ts.formatDiagnosticsWithColorAndContext(errors, {getCurrentDirectory: () => process.cwd(), getCanonicalFileName: x => x, getNewLine: () => "\n"}));
+  process.exit(1);
+}
+JS
+"$node" --max-old-space-size=4096 node_modules/vite/bin/vite.js build
+"$node" scripts/verify-monaco-css.mjs
+"$node" scripts/precompress-assets.mjs
+"$node" scripts/verify-initial-bundle.mjs

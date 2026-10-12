@@ -1,0 +1,217 @@
+@keyframes sidebarStatusBreathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.4;
+  }
+}
+
+/* ── Base item styles ─────────────────────────────────────────────────── */
+
+.item {
+  position: relative;
+  display: flex;
+  cursor: pointer;
+  transition: background 0.15s;
+  min-width: 0;
+
+  &.disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+    pointer-events: none;
+  }
+}
+
+.sidebar {
+  align-items: center;
+  gap: 6px;
+  padding: 10px 50px 10px 12px;
+  border-radius: 8px;
+  margin-bottom: 4px;
+
+  &:hover {
+    background: var(--app-fill-subtle);
+
+    .moreBtn {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .statusSlot {
+      opacity: 0;
+    }
+  }
+
+  &.active {
+    background: var(--app-fill);
+
+    .name {
+      font-weight: 500;
+      color: var(--app-text);
+    }
+
+    &:hover {
+      background: var(--app-fill-strong);
+    }
+  }
+
+  &.dropdownOpen {
+    .moreBtn {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .statusSlot {
+      opacity: 0;
+    }
+  }
+}
+
+/* ── Content area ─────────────────────────────────────────────────────── */
+
+.content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* ── Name ─────────────────────────────────────────────────────────────── */
+
+.name {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 24px;
+  color: var(--app-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── Status indicators ────────────────────────────────────────────────── */
+
+.statusSlot {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 0.15s;
+
+  width: 14px;
+  height: 14px;
+}
+
+.runningDot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #00a5fb;
+  animation: sidebarStatusBreathe 1.5s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.unseenDot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #52c41a;
+  box-shadow: 0 0 5px 1px rgba(82, 196, 26, 0.25);
+  pointer-events: none;
+}
+
+.idleDot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--app-text-quaternary);
+  pointer-events: none;
+}
+
+/* ── Channel tag ──────────────────────────────────────────────────────── */
+
+.channelTag {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  opacity: 0.55;
+}
+
+.sourceIcon {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  color: var(--app-accent);
+}
+
+.dragHint {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  color: var(--app-text-quaternary);
+  cursor: grab;
+  opacity: 0;
+}
+
+.pinMark {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  color: var(--app-accent);
+}
+
+.item:hover .dragHint,
+.dropdownOpen .dragHint {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .dragHint {
+    opacity: 0.58;
+  }
+}
+
+/* ── More button ─────────────────────────────────────────────────────── */
+
+.moreBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 4px;
+  font-size: 14px;
+  color: var(--app-text-tertiary);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: all 0.15s;
+  flex-shrink: 0;
+
+  &:hover {
+    background: var(--app-fill);
+    color: var(--app-text);
+  }
+
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+}
+
+/* ── Rename input ─────────────────────────────────────────────────────── */
+
+.renameInput {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+}

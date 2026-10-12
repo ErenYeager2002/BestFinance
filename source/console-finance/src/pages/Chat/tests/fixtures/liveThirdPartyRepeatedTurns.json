@@ -1,0 +1,165 @@
+{
+  "messages": [
+    {
+      "id": "f6c21f73b59946cf88dd490028edc270",
+      "type": "message",
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "delta": false,
+          "index": null,
+          "status": null,
+          "object": "content",
+          "msg_id": null,
+          "text": "这是聊天消息去重验收。只回复 DUPLICATE_CHECK_OK，不调用任何工具，不读写任何文件。"
+        }
+      ],
+      "status": "completed",
+      "metadata": {
+        "original_id": "313e12f5cbf24725ad621490e16a58a9",
+        "original_name": "user",
+        "metadata": {
+          "third_party_backend": "codex",
+          "qwenpaw_client_message_id": "identity-check-5f152942ae754c629610fe5fe6c10ebc"
+        },
+        "timestamp": "2026-10-09T15:59:37.801863+08:00",
+        "finished_at": null
+      }
+    },
+    {
+      "id": "6920d29ca9924410ae81478f88ab89a2",
+      "type": "message",
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "delta": false,
+          "index": null,
+          "status": null,
+          "object": "content",
+          "msg_id": null,
+          "text": "DUPLICATE_CHECK_OK"
+        }
+      ],
+      "status": "completed",
+      "metadata": {
+        "original_id": "fa74079c640a4ed496a8759daf11e467",
+        "original_name": "assistant",
+        "metadata": {
+          "third_party_backend": "codex",
+          "response_id": "response_efa02a9537744d07848db17c04993a9a",
+          "message_id": "msg_8b6c8a03bc1644d48ca0fc7c93c93c20",
+          "status": "completed",
+          "qwenpaw_turn_usage": {
+            "usage": {
+              "provider_id": "",
+              "model_name": "",
+              "prompt_tokens": 28,
+              "completion_tokens": 5,
+              "total_tokens": 33,
+              "cache_read_tokens": 0,
+              "cache_write_tokens": 0,
+              "cache_eligible_input_tokens": 0,
+              "cache_observed": false,
+              "cache_hit_rate": null,
+              "estimated": true,
+              "session_cache_read_tokens": 0,
+              "session_cache_eligible_input_tokens": 0,
+              "session_cache_observed": false,
+              "session_cache_hit_rate": null
+            },
+            "context_usage": {
+              "estimated_tokens": 33,
+              "max_input_length": 131072,
+              "context_usage_ratio": 0.025177001953125
+            }
+          }
+        },
+        "timestamp": "2026-10-09T15:59:37.801991+08:00",
+        "finished_at": null
+      }
+    },
+    {
+      "id": "f1273a4290ad4cf4b37b93fb7e54b9c5",
+      "type": "message",
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "delta": false,
+          "index": null,
+          "status": null,
+          "object": "content",
+          "msg_id": null,
+          "text": "这是聊天消息去重验收。只回复 DUPLICATE_CHECK_OK，不调用任何工具，不读写任何文件。"
+        }
+      ],
+      "status": "completed",
+      "metadata": {
+        "original_id": "0943de6f800147f48b10034c8e77f4e0",
+        "original_name": "user",
+        "metadata": {
+          "third_party_backend": "codex",
+          "qwenpaw_client_message_id": "identity-check-bf4e94e14606424dacb276548e360f43"
+        },
+        "timestamp": "2026-10-09T15:59:41.173769+08:00",
+        "finished_at": null
+      }
+    },
+    {
+      "id": "1fb00612881e40e18733957f9d195313",
+      "type": "message",
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "delta": false,
+          "index": null,
+          "status": null,
+          "object": "content",
+          "msg_id": null,
+          "text": "DUPLICATE_CHECK_OK"
+        }
+      ],
+      "status": "completed",
+      "metadata": {
+        "original_id": "1f8284c6c6d742c5a40218896d976d41",
+        "original_name": "assistant",
+        "metadata": {
+          "third_party_backend": "codex",
+          "response_id": "response_e1a88174ea6b4689b6c295bffb4a9e81",
+          "message_id": "msg_52b06c3a4a834e1ca9de5ae27625c2fb",
+          "status": "completed",
+          "qwenpaw_turn_usage": {
+            "usage": {
+              "provider_id": "",
+              "model_name": "",
+              "prompt_tokens": 61,
+              "completion_tokens": 5,
+              "total_tokens": 66,
+              "cache_read_tokens": 0,
+              "cache_write_tokens": 0,
+              "cache_eligible_input_tokens": 0,
+              "cache_observed": false,
+              "cache_hit_rate": null,
+              "estimated": true,
+              "session_cache_read_tokens": 0,
+              "session_cache_eligible_input_tokens": 0,
+              "session_cache_observed": false,
+              "session_cache_hit_rate": null
+            },
+            "context_usage": {
+              "estimated_tokens": 66,
+              "max_input_length": 131072,
+              "context_usage_ratio": 0.05035400390625
+            }
+          }
+        },
+        "timestamp": "2026-10-09T15:59:41.173860+08:00",
+        "finished_at": null
+      }
+    }
+  ],
+  "status": "idle"
+}

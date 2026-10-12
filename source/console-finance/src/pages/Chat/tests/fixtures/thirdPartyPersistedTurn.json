@@ -1,0 +1,61 @@
+{
+  "messages": [
+    {
+      "id": "710a7076d7c34d09bfbeceb66bdaa22e",
+      "type": "message",
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "delta": false,
+          "index": null,
+          "status": null,
+          "object": "content",
+          "msg_id": null,
+          "text": "my submitted question"
+        }
+      ],
+      "status": "completed",
+      "metadata": {
+        "original_id": "e2518c0b51784ab89d3d63c9cc1a9da9",
+        "original_name": "user",
+        "metadata": {
+          "third_party_backend": "codex",
+          "qwenpaw_client_message_id": "client-third-party"
+        },
+        "timestamp": "2026-10-09T15:59:08.589789+08:00",
+        "finished_at": null
+      }
+    },
+    {
+      "id": "4596e805ef4543afb4a5606d3073fa37",
+      "type": "message",
+      "role": "assistant",
+      "content": [
+        {
+          "type": "text",
+          "delta": false,
+          "index": null,
+          "status": null,
+          "object": "content",
+          "msg_id": null,
+          "text": "synthetic answer"
+        }
+      ],
+      "status": "completed",
+      "metadata": {
+        "original_id": "98dd52f55cc64c6cafbbd1386a9adcd0",
+        "original_name": "assistant",
+        "metadata": {
+          "third_party_backend": "codex",
+          "response_id": null,
+          "message_id": "4dea4db94e094b27b3a5ee0cf51f627c",
+          "status": "in_progress"
+        },
+        "timestamp": "2026-10-09T15:59:08.589858+08:00",
+        "finished_at": null
+      }
+    }
+  ],
+  "status": "idle"
+}
