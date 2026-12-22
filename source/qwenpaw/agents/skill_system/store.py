@@ -952,6 +952,8 @@ def _build_skill_metadata_from_post(
     source: str,
     protected: bool = False,
 ) -> dict[str, Any]:
+    from .display_names import get_display_name
+
     requirements, errors = parse_skill_requirements(post)
     for error in errors:
         logger.warning(
@@ -961,12 +963,14 @@ def _build_skill_metadata_from_post(
         )
     return {
         "name": skill_name,
+        "display_name": get_display_name(skill_name, post),
         "description": str(post.get("description", "") or ""),
         "version_text": extract_version(post),
         "emoji": _extract_emoji_from_metadata(post.get("metadata", {})),
         "commit_text": "",
         "source": source,
         "protected": protected,
+        "tags": ["办公文档" if source == "builtin" else "自定义"],
         "requirements": requirements.model_dump(),
         "updated_at": get_skill_mtime(skill_dir),
     }

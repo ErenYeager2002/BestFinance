@@ -1,4 +1,3 @@
-import importlib.util
 import json
 import sqlite3
 import tempfile
@@ -6,12 +5,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-spec = importlib.util.spec_from_file_location(
-    "resource_assignments",
-    Path(__file__).parents[1] / "qwenpaw/hub/resource_assignments.py",
-)
-module = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(module)
+from qwenpaw.hub import resource_assignments as module
 
 
 class AssignmentTests(unittest.TestCase):
@@ -189,6 +183,23 @@ class AssignmentTests(unittest.TestCase):
         (home / "auth.json").unlink()
         self.store.sync_authorization(self.user, self.admin)
         self.assertFalse((self.user.working_dir / ".codex/auth.json").exists())
+
+    def test_default_workflow_is_inherited_and_updated_by_assignment(self):
+        from qwenpaw.hub.agent_workflow import project_agent_workflows
+        from qwenpaw.agents.prompt import PromptBuilder
+        project_agent_workflows(self.admin.working_dir)
+        value = {"agents": [self.key], "skills": [], "revision": 1}
+        self.store.project(self.user, value, self.store.catalog())
+        workspace = self.user.working_dir / "workspaces" / module.managed_id(self.key)
+        prompt = PromptBuilder(workspace).build()
+        self.assertIn("<!-- platform-workflow:start -->", prompt)
+        source = self.admin.working_dir / "workspaces/default/AGENTS.md"
+        source.write_text(source.read_text() + "\nAdministrator custom rule\n")
+        self.assertTrue(self.store.needs_projection(self.user, value, self.store.catalog()))
+        self.store.project(self.user, value, self.store.catalog())
+        prompt = PromptBuilder(workspace).build()
+        self.assertEqual(prompt.count("<!-- platform-workflow:start -->"), 1)
+        self.assertIn("Administrator custom rule", prompt)
 
     def test_admin_skill_update_invalidates_projected_configuration(self):
         value = {

@@ -53,7 +53,7 @@ from .model_error_policy import (
     is_retryable_same_model,
 )
 from .rate_limiter import LLMRateLimiter, get_rate_limiter
-from .stream_progress import has_meaningful_stream_content
+from .stream_progress import StreamAttempt, has_meaningful_stream_content, stop_action_retry
 
 logger = logging.getLogger(__name__)
 
@@ -531,7 +531,7 @@ class RetryChatModel(ChatModelBase):
             if self._stream_first_content_timeout_override is not None
             else EnvVarLoader.get_float(
                 _STREAM_FIRST_CONTENT_TIMEOUT_ENV,
-                30.0,
+                120.0,
                 min_value=0.0,
             )
         )
@@ -540,7 +540,7 @@ class RetryChatModel(ChatModelBase):
             if self._stream_idle_timeout_override is not None
             else EnvVarLoader.get_float(
                 _STREAM_IDLE_TIMEOUT_ENV,
-                30.0,
+                120.0,
                 min_value=0.0,
             )
         )
@@ -850,7 +850,8 @@ class RetryChatModel(ChatModelBase):
                     result = await self._inner(*args, **kwargs)
                 except Exception as inner_exc:
                     if not (
-                        _is_missing_reasoning_content_error(inner_exc)
+                        not stop_action_retry(inner_exc)
+                        and _is_missing_reasoning_content_error(inner_exc)
                         and _enable_reasoning_content_fallback(
                             self,
                             args,
@@ -893,7 +894,7 @@ class RetryChatModel(ChatModelBase):
                 last_exc = exc
                 await self._handle_rate_limit_exc(exc, limiter)
 
-                if not _is_retryable(exc) or attempt >= attempts:
+                if stop_action_retry(exc) or not _is_retryable(exc) or attempt >= attempts:
                     raise
 
                 delay = _compute_backoff(attempt, self._retry_config)
@@ -937,9 +938,8 @@ class RetryChatModel(ChatModelBase):
         pending_stream: AsyncGenerator[ChatResponse, None] | None = stream
         pending_acquired_at = acquired_at
         reasoning_injected = False
-        emitted = False
-
         while True:
+            progress = StreamAttempt()
             try:
                 if pending_stream is not None:
                     active_stream = self._consume_stream_with_slot(
@@ -949,10 +949,9 @@ class RetryChatModel(ChatModelBase):
                     )
                     try:
                         async for chunk in active_stream:
-                            emitted = emitted or (
-                                has_meaningful_stream_content(chunk.content)
-                            )
-                            yield chunk
+                            for ready in progress.accept(chunk):
+                                yield ready
+                        progress.require_terminal()
                     finally:
                         await active_stream.aclose()
                     return  # stream completed without error
@@ -998,7 +997,7 @@ class RetryChatModel(ChatModelBase):
 
             except Exception as retry_exc:
                 pending_stream = None
-                if emitted:
+                if stop_action_retry(retry_exc) or progress.committed:
                     raise
                 if (
                     not reasoning_injected

@@ -28,6 +28,7 @@ from fastapi.responses import (
     StreamingResponse,
 )
 from starlette.concurrency import run_in_threadpool
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from ..__version__ import __version__
 from ..constant import WORKING_DIR
@@ -84,6 +85,32 @@ from .user_deletion import DeleteUserBody, UserDeletionCoordinator
 from .resource_permissions import ResourceDenied, authorize_user_request
 
 
+class RetiredRoutesMiddleware:
+    """End retired links before the SPA fallback or the personal runtime proxy."""
+
+    prefixes = (
+        "/ar-fast/",
+        "/console/ar-fast/",
+        "/api/ar-fast/",
+        "/internal/ar-review/",
+        "/api/internal/ar-review/",
+    )
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] in {"http", "websocket"}:
+            path = scope["path"].rstrip("/") + "/"
+            if path.startswith(self.prefixes):
+                if scope["type"] == "websocket":
+                    await send({"type": "websocket.close", "code": 1008})
+                else:
+                    await Response(status_code=410)(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
 def get_hub_root() -> Path:
     """Resolve the Hub data root without changing ordinary App paths."""
     configured = os.environ.get("QWENPAW_HUB_DIR", "").strip()
@@ -123,6 +150,20 @@ def build_runtime_service(
         environment["QWENPAW_HUB_MANAGED"] = "0" if owner and owner["role"] == "admin" else "1"
         environment["QWENPAW_HUB_ENDPOINT"] = os.environ.get("QWENPAW_HUB_ENDPOINT", "")
         environment["QWENPAW_HUB_RUNTIME_ID"] = record.runtime_id
+        from .finance_config import FinanceConfigStore
+        allowed_skills = None
+        if not owner or owner["role"] != "admin":
+            with connect_hub_database(registry.database_path) as connection:
+                assignment = connection.execute(
+                    "SELECT value_json FROM hub_settings WHERE key = ?",
+                    ("resource_assignments:" + record.owner_user_id,),
+                ).fetchone()
+            import json
+            assigned = json.loads(assignment["value_json"]) if assignment else {}
+            allowed_skills = {key.split(":", 1)[-1] for key in assigned.get("skills", [])}
+        environment.update(FinanceConfigStore(resolved_root, credential_vault).project(record, allowed_skills))
+        from .agent_workflow import project_agent_workflows
+        project_agent_workflows(record.working_dir)
         return environment
 
     return RuntimeService(
@@ -214,6 +255,7 @@ def create_hub_app(  # pylint: disable=too-many-statements
             await run_in_threadpool(runtime_service.close)
 
     app = FastAPI(title="QwenPaw Hub", lifespan=lifespan)
+    app.add_middleware(RetiredRoutesMiddleware)
     CodexGateway(resources).install(app)
     app.state.runtime_service = runtime_service
     app.state.auth_service = hub_auth
@@ -1300,12 +1342,15 @@ def create_hub_app(  # pylint: disable=too-many-statements
             headers=response_headers,
         )
 
-    from .finance_gateway import install_finance_routes
+    from .deliveries import install_delivery_routes
+    install_delivery_routes(app, runtime_service, hub_auth, credential_vault, user_deletion, require_user)
 
-    install_finance_routes(
-        app, require_user, runtime_service.root_dir, transport=proxy_transport,
-    )
     resources.install(app, require_user, require_admin, personal_runtime, record_audit)
+    from .finance_config_routes import FinanceConfigController
+    resources.finance = FinanceConfigController(resources)
+    resources.finance.install(app, require_admin, record_audit)
+    from .finance_issues import install_finance_issues
+    install_finance_issues(app, runtime_service, hub_auth, require_admin, record_audit)
 
     @app.api_route(
         "/api/{path:path}",

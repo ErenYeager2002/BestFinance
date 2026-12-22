@@ -128,7 +128,9 @@ def _entry_to_info(entry: Any, coordinator: Any = None) -> ToolCallInfo:
         elapsed=elapsed,
         offload_remaining=offload_remaining,
         kill_remaining=kill_remaining,
-        extra=ctx.extra,
+        # Runtime callbacks are private implementation details, not API data.
+        extra={key: value for key, value in ctx.extra.items()
+               if key != "progress_sink"},
         end_state=entry.end_state,
         force_cancelled=entry.force_cancelled,
         max_internal_timeout_secs=max_internal,

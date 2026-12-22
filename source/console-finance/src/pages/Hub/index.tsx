@@ -19,6 +19,7 @@ import {
 import type { FormInstance } from "antd";
 import {
   Activity,
+  Database,
   BellRing,
   Box,
   Boxes,
@@ -64,6 +65,8 @@ import {
 } from "../../api/modules/hub";
 import styles from "./index.module.less";
 import ResourceManagement from "./ResourceManagement";
+import FinanceConfig from "./FinanceConfig";
+import FinanceIssues from "./FinanceIssues";
 import DeleteUserButton from "./DeleteUserButton";
 import {
   dockerReferenceParts,
@@ -77,6 +80,11 @@ import {
   STATE_COLORS,
 } from "./pageUtils";
 
+const financeAuditLabels: Record<string, string> = {
+  "finance_issue.update": "变更财务技能问题状态",
+  "finance_release.activate": "切换财务技能版本",
+};
+
 export default function HubPage() {
   const { message, modal } = App.useApp();
   const { t, i18n } = useTranslation();
@@ -85,6 +93,7 @@ export default function HubPage() {
   const [health, setHealth] = useState<HubHealth | null>(null);
   const [overview, setOverview] = useState<HubOverview | null>(null);
   const [section, setSection] = useState<Section>("overview");
+  const [issueRefresh, setIssueRefresh] = useState(0);
   const [runtimes, setRuntimes] = useState<PageData<HubRuntime>>(emptyPage);
   const [users, setUsers] = useState<PageData<HubUser>>(emptyPage);
   const [credentials, setCredentials] =
@@ -355,6 +364,7 @@ export default function HubPage() {
     if (section === "runtimes") await loadRuntimes(runtimes.page);
     if (section === "users") await loadUsers(users.page);
     if (section === "credentials") await loadCredentials(credentials.page);
+    if (section === "financeIssues") setIssueRefresh((value) => value + 1);
     if (section === "audit") await loadAudit(audit.page);
     if (section === "settings") await loadSettings();
   };
@@ -595,6 +605,16 @@ export default function HubPage() {
     ...(me?.role === "admin"
       ? [
           {
+            id: "finance" as const,
+            label: "财务配置中心",
+            icon: Database,
+          },
+          {
+            id: "financeIssues" as const,
+            label: "财务技能问题",
+            icon: ShieldAlert,
+          },
+          {
             id: "audit" as const,
             label: t("hub.navigation.audit"),
             icon: ScrollText,
@@ -694,7 +714,7 @@ export default function HubPage() {
       <main className={styles.main}>
         <header className={styles.topbar}>
           <span>
-            Hub / <strong>{t(`hub.navigation.${section}`)}</strong>
+            Hub / <strong>{navigation.find((item) => item.id === section)?.label}</strong>
           </span>
           <div>
             <Tag color={runtimeAvailable ? "success" : "error"}>
@@ -727,6 +747,10 @@ export default function HubPage() {
                     </span>
                   </div>
                 </div>
+              )}
+              {section === "finance" && me?.role === "admin" && <FinanceConfig />}
+              {section === "financeIssues" && me?.role === "admin" && (
+                <FinanceIssues refresh={issueRefresh} />
               )}
               {section === "overview" && overview && (
                 <OverviewPanel overview={overview} t={t} />
@@ -1327,9 +1351,10 @@ export default function HubPage() {
                           "credential.store",
                           "credential.delete",
                           "auth.register",
+                          ...Object.keys(financeAuditLabels),
                         ].map((action) => ({
                           value: action,
-                          label: t(`hub.auditActions.${action}`),
+                          label: financeAuditLabels[action] ?? t(`hub.auditActions.${action}`),
                         }))}
                       />
                     }
@@ -2287,7 +2312,7 @@ function OverviewPanel({
                   )}
                 </span>
                 <div>
-                  <strong>{t(`hub.auditActions.${event.action}`)}</strong>
+                  <strong>{financeAuditLabels[event.action] ?? t(`hub.auditActions.${event.action}`)}</strong>
                   <small>{event.resource_id}</small>
                 </div>
                 <time>{formatDate(event.created_at)}</time>
@@ -2486,7 +2511,7 @@ function AuditTable({
               <td>
                 <EntityCell
                   icon={<ScrollText size={16} />}
-                  title={t(`hub.auditActions.${event.action}`)}
+                  title={financeAuditLabels[event.action] ?? t(`hub.auditActions.${event.action}`)}
                   detail={event.action}
                 />
               </td>

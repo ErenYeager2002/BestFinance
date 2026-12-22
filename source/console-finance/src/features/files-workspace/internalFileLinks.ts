@@ -44,6 +44,40 @@ export function parseInternalFileLink(rawHref: string): FileTarget | null {
   };
 }
 
+/** Route generated absolute file links through the authenticated file endpoint. */
+export function parseChatFileLink(
+  rawHref: string,
+  previewUrl: (path: string) => string,
+): FileTarget | null {
+  const relative = parseInternalFileLink(rawHref);
+  if (relative) return relative;
+  const href = rawHref.trim();
+  const localUri = href.startsWith("file:///");
+  const rawPath = localUri ? href.slice("file://".length) : href;
+  if (!rawPath.startsWith("/") || rawPath.startsWith("//")) return null;
+  const [encodedPath, fragment = ""] = rawPath.split("#", 2);
+  if (encodedPath.includes("?")) return null;
+  const location = /^L(\d+)(?:C(\d+))?$/.exec(fragment);
+  if (fragment && !location) return null;
+  let path: string;
+  try {
+    path = decodeURIComponent(encodedPath);
+  } catch {
+    return null;
+  }
+  // Keep application routes as navigation. Access control stays on the API.
+  if (
+    path.startsWith("/api/") || path.includes("\\") || /[\x00-\x1f]/.test(path) ||
+    hasUnsafeSegment(path.slice(1)) ||
+    (!localUri && !/\/[^/]+\/[^/]+\.[^/.]+$/.test(path))
+  ) return null;
+  const encoded = path.split("/").map(encodeURIComponent).join("/");
+  return {
+    source: "attachment", path, artifactUrl: previewUrl(encoded),
+    ...(location ? { line: Number(location[1]), column: location[2] ? Number(location[2]) : undefined } : {}),
+  };
+}
+
 export function toProjectRelativePath(
   rawPath: string,
   projectDirectory?: string,

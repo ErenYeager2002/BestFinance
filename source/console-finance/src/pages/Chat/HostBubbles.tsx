@@ -36,6 +36,9 @@ import { Bubble, Markdown } from "@agentscope-ai/chat";
 import { Avatar, Flex } from "antd";
 import { useTranslation } from "react-i18next";
 import { renderableCodeComponents } from "../../components/RenderableCodeBlock";
+import { ChatFileLink } from "../../features/files-workspace/ChatFileLink";
+import { deliveredPathAliases, extractDeliveredFileUrls, normalizeChatFileLinks } from "../../features/files-workspace/normalizeChatFileLinks";
+const chatMarkdownComponents = { ...renderableCodeComponents, a: ChatFileLink };
 // Vendor `.d.ts` doesn't yet describe the request content slots.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const VendorRequestCard = VendorRequestCardOriginal as React.ComponentType<any>;
@@ -53,6 +56,7 @@ import { DownloadableAudios } from "../../components/Chat/MediaDownload";
 import ResponseArtifactList from "../../features/files-workspace/ResponseArtifactList";
 import {
   countCollapsedSteps,
+  hasEmptyCompletedResponse,
   filterThinkingMessages,
   findActiveStepBlockIndex,
   findLastStepBlockIndex,
@@ -83,19 +87,23 @@ type AnyCardProps = any;
 function DeferredMarkdown({
   content,
   cursor,
+  deliveredUrls, aliases,
 }: {
   content: string;
   cursor: boolean;
+  deliveredUrls: readonly string[];
+  aliases: ReadonlyMap<string, string>;
 }) {
   // Parsing Markdown, code fences, and diagrams is substantially more
   // expensive than appending stream text. A deferred value lets React skip
   // obsolete intermediate parses while keeping input and scrolling responsive.
   const deferredContent = useDeferredValue(content);
+  const normalizedContent = useMemo(() => normalizeChatFileLinks(deferredContent, deliveredUrls, aliases), [deferredContent, deliveredUrls, aliases]);
 
   return (
     <Markdown
-      components={renderableCodeComponents}
-      content={deferredContent}
+      components={chatMarkdownComponents}
+      content={normalizedContent}
       cursor={cursor}
     />
   );
@@ -103,8 +111,11 @@ function DeferredMarkdown({
 
 const HostMessage = React.memo(function HostMessage({
   data,
+  deliveredUrls, aliases,
 }: {
   data: IAgentScopeRuntimeMessage;
+  deliveredUrls: readonly string[];
+  aliases: ReadonlyMap<string, string>;
 }) {
   const replaceMediaURL = useChatAnywhereOptions(
     (options) => options.api?.replaceMediaURL,
@@ -126,6 +137,7 @@ const HostMessage = React.memo(function HostMessage({
               <DeferredMarkdown
                 key={index}
                 content={item.text}
+                deliveredUrls={deliveredUrls} aliases={aliases}
                 cursor={item.status === AgentScopeRuntimeRunStatus.InProgress}
               />
             );
@@ -181,10 +193,10 @@ const HostMessage = React.memo(function HostMessage({
   );
 });
 
-function renderResponseMessage(item: IAgentScopeRuntimeMessage) {
+function renderResponseMessage(item: IAgentScopeRuntimeMessage, deliveredUrls: readonly string[], aliases: ReadonlyMap<string, string>) {
   switch (item.type) {
     case AgentScopeRuntimeMessageType.MESSAGE:
-      return <HostMessage key={item.id} data={item} />;
+      return <HostMessage key={item.id} data={item} deliveredUrls={deliveredUrls} aliases={aliases} />;
     case AgentScopeRuntimeMessageType.PLUGIN_CALL:
     case AgentScopeRuntimeMessageType.PLUGIN_CALL_OUTPUT:
     case AgentScopeRuntimeMessageType.TOOL_CALL:
@@ -220,6 +232,8 @@ function DefaultHostResponseCard({
   const { t } = useTranslation();
   const avatar = useChatAnywhereOptions((options) => options.welcome?.avatar);
   const nick = useChatAnywhereOptions((options) => options.welcome?.nick);
+  const deliveredUrls = useMemo(() => extractDeliveredFileUrls(data.output), [data.output]);
+  const aliases = useMemo(() => deliveredPathAliases(data.output), [data.output]);
   const mergedMessages = useMemo(
     () => AgentScopeRuntimeResponseBuilder.mergeToolMessages(data.output),
     [data.output],
@@ -247,6 +261,13 @@ function DefaultHostResponseCard({
     () => groupResponseMessages(messages, messageDisplayMode),
     [messageDisplayMode, messages],
   );
+  const emptyCompleted =
+    !data.error && hasEmptyCompletedResponse(data.status, mergedMessages);
+  const displayStatus = emptyCompleted
+    ? AgentScopeRuntimeRunStatus.Failed
+    : data.status;
+  const deliveredWithInterruptedReply =
+    deliveredUrls.length > 0 && (Boolean(data.error) || displayStatus === AgentScopeRuntimeRunStatus.Failed);
   const activeStepBlockIndex = findActiveStepBlockIndex(messageBlocks);
   const statusStepBlockIndex =
     messageDisplayMode === "text-only"
@@ -271,11 +292,11 @@ function DefaultHostResponseCard({
       {contentPrepend}
       {messageBlocks.map((block, index) => {
         if (block.kind === "message") {
-          return renderResponseMessage(block.message);
+          return renderResponseMessage(block.message, deliveredUrls, aliases);
         }
 
         const groupStatus = getCollapsedGroupStatus(
-          data.status,
+          displayStatus,
           index === statusStepBlockIndex,
         );
         const presentation = getCollapsedStepPresentation(groupStatus);
@@ -284,7 +305,7 @@ function DefaultHostResponseCard({
         if (stepCount === 0) {
           return (
             <React.Fragment key={`messages-${firstId}`}>
-              {block.messages.map(renderResponseMessage)}
+              {block.messages.map((message) => renderResponseMessage(message, deliveredUrls, aliases))}
             </React.Fragment>
           );
         }
@@ -297,16 +318,35 @@ function DefaultHostResponseCard({
               presentation.status,
             )}
             status={presentation.status}
-            title={t(presentation.titleKey, {
-              count: stepCount,
-            })}
+            title={deliveredWithInterruptedReply && index === statusStepBlockIndex
+              ? t("chat.deliveredReplyInterrupted", {
+                  count: deliveredUrls.length,
+                  defaultValue: "已交付 {{count}} 个文件，最终回复中断",
+                })
+              : t(presentation.titleKey, { count: stepCount })}
             defaultOpen={presentation.defaultOpen}
             renderChildren={() => (
-              <>{block.messages.map(renderResponseMessage)}</>
+              <>{block.messages.map((message) => renderResponseMessage(message, deliveredUrls, aliases))}</>
             )}
           />
         );
       })}
+      {deliveredWithInterruptedReply ? (
+        <div role="status">
+          {t("chat.deliveredFilesNotice", {
+            count: deliveredUrls.length,
+            defaultValue: "已交付 {{count}} 个文件，可直接下载。业务核验结果以本轮校验记录为准。",
+          })}
+        </div>
+      ) : null}
+      {emptyCompleted && !deliveredWithInterruptedReply ? (
+        <div role="alert">
+          {t("chat.emptyResponse", {
+            defaultValue:
+              "本次未生成有效回复。若已有执行步骤，请先核对结果，避免重复操作。",
+          })}
+        </div>
+      ) : null}
       {data.error ? <ResponseError data={data.error} /> : null}
       {contentAppend}
       {AgentScopeRuntimeResponseBuilder.maybeDone(data) ? (

@@ -11,7 +11,7 @@ from agentscope.model import ChatModelBase
 from agentscope.model._model_response import ChatResponse
 
 from .model_error_policy import classify_model_error, is_fallback_eligible
-from .stream_progress import has_meaningful_stream_content
+from .stream_progress import InterruptedModelStream, StreamAttempt, stop_action_retry
 
 logger = logging.getLogger(__name__)
 
@@ -263,23 +263,18 @@ class FallbackChatModel(ChatModelBase):
             current = stream
             current_index = index
             current_model = self._models[index]
-            emitted = False
             while True:
+                progress = StreamAttempt()
                 fallback_error: Exception | None = None
                 try:
                     async for chunk in current:
-                        emitted = emitted or has_meaningful_stream_content(
-                            chunk.content,
-                        )
-                        yield self._annotate_response(
-                            chunk,
-                            fallback_events,
-                            current_model,
-                        )
-                        fallback_events = []
+                        for ready in progress.accept(chunk):
+                            yield self._annotate_response(ready, fallback_events, current_model)
+                            fallback_events = []
+                    progress.require_terminal()
                     return
                 except Exception as exc:
-                    if emitted or not self._can_try_next(current_index, exc):
+                    if not self._can_try_next(current_index, exc) or progress.committed:
                         raise
                     fallback_error = exc
                 finally:
@@ -330,7 +325,7 @@ class FallbackChatModel(ChatModelBase):
         raise last_error
 
     def _can_try_next(self, index: int, exc: Exception) -> bool:
-        if index + 1 >= len(self._models):
+        if isinstance(exc, InterruptedModelStream) or stop_action_retry(exc) or index + 1 >= len(self._models):
             return False
         # Only the primary model's error class decides whether fallback
         # engages at all.  Once the chain is running, a broken candidate

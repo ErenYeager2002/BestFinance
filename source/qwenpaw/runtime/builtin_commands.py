@@ -527,6 +527,7 @@ def _build_skill_injection(
     description: str,
     skill_dir: "Path",
     skill_body: str,
+    revision: str = "",
 ) -> str:
     """Keep the typed command at the head; append the skill body in a
     trailing ``<skill>`` block (hidden from display by
@@ -544,6 +545,7 @@ def _build_skill_injection(
         f"<name>{display_name}</name>\n"
         f"<description>{description}</description>\n"
         f"<dir>{skill_dir}</dir>\n"
+        f"<revision>{revision}</revision>\n"
         f"<content>\n"
         f"This skill has already been loaded because the user invoked "
         f"it directly above. Do not call the Skill tool to read it "
@@ -607,32 +609,69 @@ async def _skill_fallback_handler(
         resolve_effective_skills,
     )
 
+    # Unknown commands may be file paths. Only a command-shaped token or
+    # an explicitly bracketed Skill name denotes a requested Skill here.
+    import re
+    if not raw_text.lstrip().startswith("/[") and not re.fullmatch(r"[\w.-]+", skill_name):
+        return None
+
+    def unavailable(reason):
+        return Msg(name="assistant", role="assistant", content=[
+            TextBlock(type="text", text=f"技能 /{skill_name} 未执行。{reason}")
+        ])
+
     request = getattr(ctx, "request", None)
     channel = (getattr(request, "channel", "") if request else "") or "console"
 
     try:
+        unavailable_reasons = {}
         effective_skills = resolve_effective_skills(
-            Path(workspace_dir),
-            channel,
+            Path(workspace_dir), channel, unavailable=unavailable_reasons,
         )
     except Exception:
-        return None
+        return unavailable("无法读取当前工作区的可用技能清单，请检查工作区配置。")
 
     skills_dir = get_workspace_skills_dir(Path(workspace_dir))
+    # A deliberate request may use the displayed Chinese label as well as the ID.
+    if skill_name not in effective_skills and skill_name not in unavailable_reasons:
+        from ..agents.skill_system.display_names import get_display_name
+        from ..agents.skill_system.store import read_skill_manifest, read_skill_frontmatter_from_dir
+
+        entries = read_skill_manifest(Path(workspace_dir)).get("skills", {})
+        candidates = []
+        for name in (*effective_skills, *unavailable_reasons):
+            try:
+                info = read_skill_frontmatter_from_dir(skills_dir / name, name)
+            except (OSError, UnicodeError, ValueError):
+                info = {}
+            entry = entries.get(name, {}) or {}
+            labels = [name, get_display_name(name, info, entry=entry.get("metadata", {}))]
+            aliases = info.get("aliases", [])
+            if isinstance(aliases, list):
+                labels.extend(alias for alias in aliases if isinstance(alias, str))
+            # Some older skills declare trigger phrases in the description instead.
+            for phrases in re.findall(r"(?:当用户说|触发词)[：:\s]*[「【]([^」】]+)[」】]", str(info.get("description") or "")):
+                labels.extend(re.split(r"[/／、]", phrases))
+            if any(label.strip().casefold() == skill_name.casefold() for label in labels):
+                candidates.append(name)
+        if len(candidates) > 1:
+            return unavailable("多个技能使用这个显示名，请按技能 ID 选择。")
+        if candidates:
+            skill_name = candidates[0]
     skill_dir = next(
         (
             skills_dir / sn
             for sn in effective_skills
-            if sn.lower() == skill_name
+            if sn.casefold() == skill_name.casefold()
         ),
         None,
     )
     if skill_dir is None or not skill_dir.exists():
-        return None
+        return unavailable(unavailable_reasons.get(skill_name, "当前工作区未分配或未安装此技能。"))
 
     skill_md = skill_dir / "SKILL.md"
-    if not skill_md.exists():
-        return None
+    if not skill_md.is_file():
+        return unavailable("技能包缺少 SKILL.md，请检查安装。")
 
     from ..agents.utils.file_handling import (
         read_text_file_with_encoding_fallback,
@@ -640,8 +679,16 @@ async def _skill_fallback_handler(
 
     import frontmatter as fm
 
-    raw = read_text_file_with_encoding_fallback(skill_md)
-    post = fm.loads(raw)
+    from ..agents.skill_system.revision import skill_revision
+    from yaml import YAMLError
+    try:
+        raw = read_text_file_with_encoding_fallback(skill_md)
+        post = fm.loads(raw)
+        if not post.get("name") or not post.get("description"):
+            return unavailable("技能说明缺少名称或描述，请检查安装。")
+        revision = skill_revision(skill_dir)
+    except (OSError, UnicodeError, ValueError, YAMLError):
+        return unavailable("技能说明或文件读取失败，请检查安装。")
     display_name = post.get("name") or skill_name
     description = post.get("description") or ""
 
@@ -668,6 +715,10 @@ async def _skill_fallback_handler(
     msgs = getattr(ctx, "input_msgs", None)
     if msgs:
         last = msgs[-1]
+        invoked_skill = {"name": skill_dir.name, "revision": revision}
+        if isinstance(getattr(ctx, "extras", None), dict):
+            ctx.extras["invoked_skill"] = invoked_skill
+        last.metadata = {**(getattr(last, "metadata", None) or {}), "invoked_skill": invoked_skill}
         content = getattr(last, "content", None)
         if isinstance(content, list):
             for i, block in enumerate(content):
@@ -683,6 +734,7 @@ async def _skill_fallback_handler(
                         description,
                         skill_dir,
                         post.content,
+                        revision,
                     )
                     content[i] = TextBlock(type="text", text=merged)
                     return None
@@ -692,6 +744,7 @@ async def _skill_fallback_handler(
                 description,
                 skill_dir,
                 post.content,
+                revision,
             )
             content.insert(0, TextBlock(type="text", text=merged))
         elif isinstance(content, str):
@@ -701,6 +754,7 @@ async def _skill_fallback_handler(
                 description,
                 skill_dir,
                 post.content,
+                revision,
             )
     return None
 

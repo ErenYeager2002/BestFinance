@@ -158,14 +158,38 @@ class Envelope:
     # ------------------------------------------------------------------
 
     def _should_finalize_text_message(self) -> bool:
-        return (
-            self._message_started and len(self._completed_message.content) > 0
+        return self._message_started and (
+            bool(self._completed_message.content)
+            or any(
+                "".join(state.get("text_fragments", []))
+                for state in self._text_blocks.values()
+            )
         )
+
+    def _flush_pending_text_blocks(self) -> None:
+        """Keep streamed text when rotation precedes its TEXT_BLOCK_END."""
+        from ..schemas import ContentType, TextContent
+
+        for state in self._text_blocks.values():
+            fragments = state.pop("text_fragments", None)
+            if fragments is None:
+                continue  # TEXT_BLOCK_END already committed this block.
+            text = "".join(fragments)
+            if text:
+                self._completed_message.content.append(
+                    TextContent(
+                        type=ContentType.TEXT,
+                        text=text,
+                        delta=False,
+                        index=state.get("index", 0),
+                    ),
+                )
 
     async def _finalize_text_message(self) -> AsyncGenerator[Any, None]:
         """Finalize the current text message before a tool call starts."""
         from ..schemas import RunStatus
 
+        self._flush_pending_text_blocks()
         self._completed_message.status = RunStatus.Completed
         self._response.output.append(self._completed_message)
         yield self._tag_seq(self._completed_message)
@@ -854,26 +878,14 @@ class Envelope:
             yield obj
 
     async def _finalize_response(self) -> AsyncGenerator[Any, None]:
-        from ..schemas import ContentType, RunStatus, TextContent
+        from ..schemas import RunStatus
 
         if self._finalized:
             return
 
         if self._message_started:
-            # Back-fill any partially accumulated text blocks that were
-            # not finalized (TEXT_BLOCK_END never fired, e.g. on cancel).
-            if not self._completed_message.content:
-                for state in self._text_blocks.values():
-                    text = "".join(state.get("text_fragments", []))
-                    if text:
-                        self._completed_message.content.append(
-                            TextContent(
-                                type=ContentType.TEXT,
-                                text=text,
-                                delta=False,
-                                index=state.get("index", 0),
-                            ),
-                        )
+            # A completed block must not hide a later unfinished block.
+            self._flush_pending_text_blocks()
 
             if self._completed_message.content:
                 self._completed_message.status = RunStatus.Completed

@@ -629,12 +629,10 @@ class RuntimeService:
             raise ValueError(f"Runtime path escapes Hub root: {runtime_id}")
         return candidate
 
-    def _runtime_lock(self, runtime_id: str) -> threading.RLock:
-        with self._lock_registry:
-            return self._runtime_locks.setdefault(
-                runtime_id,
-                threading.RLock(),
-            )
+    def _runtime_lock(self, runtime_id: str):
+        from .runtime_file_lock import runtime_file_lock
+
+        return runtime_file_lock(self.root_dir / "runtimes" / runtime_id)
 
     def _validate_provisioner_policy(self) -> None:
         """Fail startup when configuration names unavailable provisioners."""

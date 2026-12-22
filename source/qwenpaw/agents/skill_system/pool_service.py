@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from .shared_import import shared_import_lock
+
 import hashlib
 import logging
 import shutil
@@ -172,6 +174,7 @@ class SkillPoolService:
                 skills.append(skill)
         return skills
 
+    @shared_import_lock
     def create_skill(
         self,
         name: str,
@@ -243,6 +246,7 @@ class SkillPoolService:
             ) from exc
         return skill_name
 
+    @shared_import_lock
     def import_from_zip(
         self,
         data: bytes,
@@ -252,6 +256,8 @@ class SkillPoolService:
         pool_dir = get_skill_pool_dir()
         tmp_dir, found = extract_zip_skills(data)
         renames = rename_map or {}
+        shared = pool_dir.is_symlink()
+        skipped = []
         try:
             normalized_target = str(target_name or "").strip()
             if normalized_target:
@@ -295,6 +301,9 @@ class SkillPoolService:
             seen_names: set[str] = set()
             for skill_dir, skill_name in found:
                 if skill_name in seen_names:
+                    if shared:
+                        skipped.append(skill_name)
+                        continue
                     conflicts.append(
                         build_import_conflict(
                             skill_name,
@@ -310,6 +319,9 @@ class SkillPoolService:
                     existing is not None or (pool_dir / skill_name).exists()
                 )
                 if occupied:
+                    if shared:
+                        skipped.append(skill_name)
+                        continue
                     conflicts.append(
                         build_import_conflict(
                             skill_name,
@@ -350,6 +362,7 @@ class SkillPoolService:
             return {
                 "imported": imported,
                 "count": len(imported),
+                "skipped": sorted(set(skipped)),
                 "conflicts": conflicts,
             }
         finally:
@@ -439,9 +452,9 @@ class SkillPoolService:
         *,
         auto_update: bool | None = None,
         auto_sync_enabled: bool | None = None,
-        auto_sync_targets: list[str]
-        | None
-        | _PreserveTargets = (_PRESERVE_TARGETS),
+        auto_sync_targets: list[str] | None | _PreserveTargets = (
+            _PRESERVE_TARGETS
+        ),
     ) -> dict[str, Any]:
         """Persist automation settings and apply newly enabled stages."""
         with _POOL_AUTOMATION_LOCK:
@@ -479,9 +492,9 @@ class SkillPoolService:
         *,
         auto_update: bool | None = None,
         auto_sync_enabled: bool | None = None,
-        auto_sync_targets: list[str]
-        | None
-        | _PreserveTargets = (_PRESERVE_TARGETS),
+        auto_sync_targets: list[str] | None | _PreserveTargets = (
+            _PRESERVE_TARGETS
+        ),
     ) -> dict[str, Any]:
         try:
             skill_name = normalize_skill_dir_name(name)
@@ -890,6 +903,7 @@ class SkillPoolService:
 
         return {"renamed": renamed, "overwritten": overwritten}
 
+    @shared_import_lock
     def upload_from_workspace(
         self,
         workspace_dir: Path,
@@ -915,6 +929,12 @@ class SkillPoolService:
         existing = manifest.get("skills", {}).get(final_name)
         if existing:
             if not overwrite:
+                if get_skill_pool_dir().is_symlink():
+                    return {
+                        "success": True,
+                        "name": final_name,
+                        "skipped": True,
+                    }
                 return {
                     "success": False,
                     "reason": "conflict",
@@ -1325,6 +1345,10 @@ def _run_pool_auto_sync_unlocked(
     Auto Sync is independent from builtin Auto Update and uses a content-hash
     gate to avoid rewriting unchanged workspace copies.
     """
+    # Hub shared pools propagate at the stopped-runtime boundary. The legacy
+    # copier replaces whole directories, including private task workspaces.
+    if get_skill_pool_dir().is_symlink():
+        return {"synced": [], "failed": [], "checked": 0}
     manifest = read_skill_pool_manifest()
     entries = manifest.get("skills", {})
     changed, checked = _detect_changed_auto_sync_skills(entries, skill_name)

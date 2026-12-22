@@ -1,3 +1,4 @@
+import { getSkillDisplayName } from "@/utils/skill";
 import { useEffect, useMemo, useState } from "react";
 import { Button, Modal, Tooltip } from "@agentscope-ai/design";
 import { CheckOutlined } from "@ant-design/icons";
@@ -190,7 +191,7 @@ export function ImportBuiltinModal({
                   </span>
                 )}
                 <Tooltip title={item.name}>
-                  <div className={skillStyles.pickerCardTitle}>{item.name}</div>
+                  <div className={skillStyles.pickerCardTitle}>{getSkillDisplayName(item)}</div>
                 </Tooltip>
                 <div className={skillStyles.pickerCardMeta}>
                   {t("skillPool.sourceVersion")}:{" "}

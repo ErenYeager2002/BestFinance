@@ -4,6 +4,9 @@
 import os
 import mimetypes
 import unicodedata
+import zipfile
+from pathlib import Path
+from xml.etree import ElementTree
 from urllib.parse import unquote
 
 from agentscope.tool import ToolChunk
@@ -53,14 +56,14 @@ async def send_file_to_user(
     except ValueError as e:
         return ToolChunk(
             is_last=True,
-            state=ToolResultState.SUCCESS,
+            state=ToolResultState.ERROR,
             content=[TextBlock(text=f"Error: {e}")],
         )
 
     if not os.path.exists(file_path):
         return ToolChunk(
             is_last=True,
-            state=ToolResultState.SUCCESS,
+            state=ToolResultState.ERROR,
             content=[
                 TextBlock(
                     text=f"Error: The file {file_path} does not exist.",
@@ -71,12 +74,43 @@ async def send_file_to_user(
     if not os.path.isfile(file_path):
         return ToolChunk(
             is_last=True,
-            state=ToolResultState.SUCCESS,
+            state=ToolResultState.ERROR,
             content=[
                 TextBlock(
                     text=f"Error: The path {file_path} is not a file.",
                 ),
             ],
+        )
+
+    # Hub attachments are downloaded through the preview endpoint. Reuse its
+    # access policy before emitting a link that the endpoint would reject.
+    if os.environ.get("QWENPAW_HUB_RUNTIME_ID"):
+        from ...app.routers.files import _check_path
+
+        if _check_path(Path(file_path)):
+            return ToolChunk(
+                is_last=True,
+                state=ToolResultState.ERROR,
+                content=[TextBlock(text="文件未交付：当前下载权限不允许访问此文件。")],
+            )
+
+    # Hub console publishes a verified snapshot. Other channels need the local path.
+    from ...app.agent_context import get_current_channel
+    from ...services.artifact_validation import validate_artifact
+
+    try:
+        path = Path(file_path)
+        if os.environ.get("QWENPAW_HUB_RUNTIME_ID") and get_current_channel() == "console":
+            from ...services.delivered_files import publish_delivery
+            file_url = await publish_delivery(path)
+        else:
+            validate_artifact(path, path.name)
+            file_url = _path_to_file_url(file_path)
+    except (OSError, ValueError, KeyError, RuntimeError, zipfile.BadZipFile, ElementTree.ParseError) as exc:
+        return ToolChunk(
+            is_last=True,
+            state=ToolResultState.ERROR,
+            content=[TextBlock(text=(f"文件未交付：{exc}。" if type(exc) is ValueError else f"文件未交付：结构检查失败（{type(exc).__name__}）。请检查实际文件内容后再交付。"))],
         )
 
     # Detect MIME type
@@ -86,8 +120,6 @@ async def send_file_to_user(
         mime_type = "application/octet-stream"
 
     try:
-        file_url = _path_to_file_url(file_path)
-
         return ToolChunk(
             is_last=True,
             state=ToolResultState.SUCCESS,
@@ -99,14 +131,14 @@ async def send_file_to_user(
                     ),
                     name=os.path.basename(file_path),
                 ),
-                TextBlock(text="File sent successfully."),
+                TextBlock(text="File validated and prepared for download. This does not verify business calculations."),
             ],
         )
 
     except Exception as e:
         return ToolChunk(
             is_last=True,
-            state=ToolResultState.SUCCESS,
+            state=ToolResultState.ERROR,
             content=[
                 TextBlock(
                     text=f"Error: Send file failed due to \n{e}",

@@ -1,5 +1,5 @@
 import { request } from "../request";
-import type { TokenUsageSummary, TokenUsageRecord } from "../types/tokenUsage";
+import type { TokenUsageSummary, TokenUsageRecord, TokenUsageReport } from "../types/tokenUsage";
 
 export interface GetTokenUsageParams {
   start_date: string;
@@ -19,6 +19,14 @@ function buildQuery(params: GetTokenUsageParams): string {
 }
 
 export const tokenUsageApi = {
+  getTokenUsageReport: (params: GetTokenUsageParams & { user_id?: string }) => {
+    const query = new URLSearchParams({
+      start_date: params.start_date,
+      end_date: params.end_date,
+    });
+    if (params.user_id) query.set("user_id", params.user_id);
+    return request<TokenUsageReport>(`/hub/token-usage/report?${query}`);
+  },
   // Original summary endpoint (backend aggregation)
   getTokenUsage: (params: GetTokenUsageParams) =>
     request<TokenUsageSummary>(`/token-usage${buildQuery(params)}`),

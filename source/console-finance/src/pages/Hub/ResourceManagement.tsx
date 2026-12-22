@@ -22,6 +22,7 @@ type Kind = "agents" | "skills";
 type Item = {
   id: string;
   name: string;
+  display_name?: string;
   description: string;
   owner: string;
   available?: boolean;
@@ -113,7 +114,7 @@ export default function ResourceManagement({
     }
   };
   const items = (data?.catalog[kind] ?? []).filter((item) =>
-    `${item.name} ${item.description} ${item.owner}`
+    `${item.display_name || ""} ${item.name} ${item.description} ${item.owner}`
       .toLowerCase()
       .includes(query.toLowerCase()),
   );
@@ -265,7 +266,7 @@ export default function ResourceManagement({
                       }
                     />
                     <div>
-                      <strong>{item.name}</strong>
+                      <strong>{item.display_name || item.name}</strong>
                       <p>
                         {item.description ||
                           (kind === "agents"

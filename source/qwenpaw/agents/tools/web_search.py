@@ -8,6 +8,7 @@ default, AnySearch when the per-agent Console config selects it).
 web_fetch uses direct HTTP GET + html2text.
 """
 
+import asyncio
 import logging
 import re
 import ssl
@@ -29,12 +30,9 @@ logger = logging.getLogger(__name__)
 _DEFAULT_TIMEOUT = 30
 
 _SEARCH_FALLBACK_HINT = (
-    "This tool uses a free API with rate limits. "
-    "Try again later, or fall back to "
-    "execute_shell_command with curl as a last resort."
+    "Stop and report this provider error. Check its configuration or availability. "
+    "Do not retry via curl or another tool to bypass the failure."
 )
-
-_FETCH_FALLBACK_HINT = "Try execute_shell_command with curl as a last resort."
 
 _FETCH_HEADERS = {
     "User-Agent": (
@@ -67,31 +65,12 @@ def _is_ssl_error(exc: BaseException) -> bool:
 
 
 async def _fetch_html(url: str) -> str:
-    """Fetch raw HTML from *url* with SSL-verification fallback."""
-    try:
-        async with httpx.AsyncClient(
-            timeout=_DEFAULT_TIMEOUT,
-            follow_redirects=True,
-        ) as client:
-            resp = await client.get(
-                url,
-                headers=_FETCH_HEADERS,
-            )
-    except Exception as first_exc:
-        if not _is_ssl_error(first_exc):
-            raise
-        logger.warning(
-            f"SSL verify failed for {url}, retrying",
-        )
-        async with httpx.AsyncClient(
-            timeout=_DEFAULT_TIMEOUT,
-            follow_redirects=True,
-            verify=False,
-        ) as client:
-            resp = await client.get(
-                url,
-                headers=_FETCH_HEADERS,
-            )
+    """Perform one read-only request; retries are owned by web_fetch."""
+    async with httpx.AsyncClient(
+        timeout=_DEFAULT_TIMEOUT,
+        follow_redirects=True,
+    ) as client:
+        resp = await client.get(url, headers=_FETCH_HEADERS)
     resp.raise_for_status()
     ct = (resp.headers.get("content-type") or "").lower()
     if ct and not any(
@@ -152,7 +131,7 @@ async def web_search(search_term: str) -> ToolChunk:
     - Current events or technology news.
     - Informational queries similar to what you might search on the web.
 
-    FALLBACK - This tool uses a free API with rate limits. If it returns an error due to network issues or quota limits, fall back to execute_shell_command with curl.
+    On provider errors, stop and report the failure. Do not bypass authentication failures using another tool.
 
     Args:
         search_term: The search term to look up on the web. Be specific and include relevant keywords for better results. For technical queries, include version numbers or dates if relevant.
@@ -173,8 +152,10 @@ async def web_search(search_term: str) -> ToolChunk:
             ],
         )
 
+    provider_calls = 0
     try:
         provider = get_search_provider()
+        provider_calls += 1
         results = await provider.search(
             query,
             max_results=5,
@@ -188,12 +169,19 @@ async def web_search(search_term: str) -> ToolChunk:
             content=[TextBlock(type="text", text=text)],
         )
     except Exception as exc:
-        logger.warning(f"web_search failed: {exc}")
-        text = f"web_search failed: {exc}\n\n" f"{_SEARCH_FALLBACK_HINT}"
+        category = (
+            "authentication_or_permission"
+            if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (401, 403)
+            else "search_provider_error"
+        )
+        logger.warning("web_search stopped: category=%s", category)
+        text = f"web_search failed: category={category}. {_SEARCH_FALLBACK_HINT}"
 
     return ToolChunk(
         is_last=True,
         state=ToolResultState.ERROR,
+        metadata={"outcome": "execution_failed", "error_category": category,
+                  "provider_calls": provider_calls, "automatic_retry_allowed": False},
         content=[TextBlock(type="text", text=text)],
     )
 
@@ -217,7 +205,8 @@ async def web_fetch(url: str) -> ToolChunk:
     - This tool does not support fetching binary content, e.g. media or PDFs.
     - For static assets and non-webpage URLs, use execute_shell_command with curl instead.
 
-    FALLBACK - If this tool returns an error or empty content, fall back to execute_shell_command with curl.
+    Temporary read-only failures are retried at most twice. Authentication failures stop immediately.
+    Do not bypass exhausted retries or authentication errors using another tool.
 
     Args:
         url: The URL to fetch. The content will be converted to a readable text format.
@@ -251,22 +240,60 @@ async def web_fetch(url: str) -> ToolChunk:
             ],
         )
 
-    try:
-        raw_html = await _fetch_html(target)
-        text = _html_to_text(raw_html)
-        if not text:
-            text = "No content extracted from the page."
-        return ToolChunk(
-            is_last=True,
-            state=ToolResultState.SUCCESS,
-            content=[TextBlock(type="text", text=text)],
-        )
-    except Exception as exc:
-        logger.warning(f"web_fetch failed: {exc}")
-        text = f"web_fetch failed: {exc}\n\n" f"{_FETCH_FALLBACK_HINT}"
+    max_attempts = 3
+    category = "execution_error"
+    for attempt in range(1, max_attempts + 1):
+        try:
+            raw_html = await _fetch_html(target)
+            text = _html_to_text(raw_html) or "No content extracted from the page."
+            return ToolChunk(
+                is_last=True,
+                state=ToolResultState.SUCCESS,
+                metadata={"outcome": "completed", "attempts": attempt},
+                content=[TextBlock(type="text", text=text)],
+            )
+        except Exception as exc:
+            retryable = False
+            if _is_ssl_error(exc):
+                category = "certificate_error"
+            elif isinstance(exc, httpx.HTTPStatusError):
+                status = exc.response.status_code
+                if status in (401, 403):
+                    category = "authentication_or_permission"
+                elif status in (408, 429, 502, 503, 504):
+                    category = "temporary_service_failure"
+                    retryable = True
+                else:
+                    category = "http_error"
+            elif isinstance(exc, (httpx.TimeoutException, httpx.NetworkError)):
+                category = "temporary_network_failure"
+                retryable = True
+            elif isinstance(exc, ValueError):
+                category = "unsupported_input_or_content"
+            else:
+                category = "execution_error"
+            if retryable and attempt < max_attempts:
+                await asyncio.sleep(0.25 * attempt)
+                continue
+            logger.warning("web_fetch stopped: category=%s attempts=%s", category, attempt)
+            break
 
+    instruction = (
+        "Authentication or permission is required. Stop requests to this connection; "
+        "check its authorized configuration. Do not retry via curl or another tool."
+        if category == "authentication_or_permission"
+        else "No automatic attempts remain. Report the failure; do not bypass it with another tool."
+    )
     return ToolChunk(
         is_last=True,
         state=ToolResultState.ERROR,
-        content=[TextBlock(type="text", text=text)],
+        metadata={
+            "outcome": "execution_failed", "error_category": category,
+            "attempts": attempt, "max_attempts": max_attempts,
+            "automatic_retry_allowed": False,
+        },
+        content=[TextBlock(
+            type="text",
+            text=f"web_fetch failed: category={category}; attempts={attempt}/{max_attempts}. {instruction}",
+        )],
     )

@@ -3,7 +3,9 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { chatApi } from "../../api/modules/chat";
 import FileGlyph from "./FileGlyph";
-import { parseInternalFileLink } from "./internalFileLinks";
+import { ChatFileLink } from "./ChatFileLink";
+import { extractDeliveredFileUrls } from "./normalizeChatFileLinks";
+import { parseChatFileLink, parseInternalFileLink } from "./internalFileLinks";
 import type { FileTarget } from "./types";
 import styles from "./ResponseArtifactList.module.less";
 
@@ -150,6 +152,17 @@ function extractResponseArtifacts(messages: unknown): ResponseArtifact[] {
       toolName,
     });
   }
+  // Tool-delivered attachments must remain visible when execution steps collapse.
+  for (const url of extractDeliveredFileUrls(messages)) {
+    const target = parseChatFileLink(url, chatApi.filePreviewUrl);
+    if (!target?.artifactUrl) continue;
+    const id = `${target.source}:${target.path}`;
+    artifacts.delete(id);
+    artifacts.set(id, {
+      id, path: target.path, name: target.path.split("/").pop() || "file",
+      target, toolName: "send_file_to_user",
+    });
+  }
   return Array.from(artifacts.values()).reverse();
 }
 
@@ -202,6 +215,16 @@ export default function ResponseArtifactList({
     <div className={styles.list} data-testid="response-artifacts">
       <div ref={gridRef} className={styles.grid}>
         {visibleArtifacts.map((artifact) => {
+          if (artifact.toolName === "send_file_to_user") {
+            return (
+              <div key={artifact.id} className={styles.file}>
+                <i className={styles.icon} aria-hidden="true"><FileGlyph name={artifact.name} size={20} /></i>
+                <span className={styles.details}>
+                  <ChatFileLink href={artifact.path}>{artifact.name}</ChatFileLink>
+                </span>
+              </div>
+            );
+          }
           const change = artifactChange(artifact.toolName);
           return (
             <button

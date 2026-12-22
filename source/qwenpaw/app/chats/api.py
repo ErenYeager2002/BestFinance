@@ -424,6 +424,15 @@ async def delete_chat_group(
     return {"success": True, "group_id": group_id}
 
 
+async def _remove_step_receipts(workspace, chats):
+    from ...runtime.step_receipts import receipt_path
+    root = getattr(workspace, "workspace_dir", None)
+    if root:
+        for chat in chats:
+            if chat.channel == "console":
+                await asyncio.to_thread(receipt_path(root, chat.user_id, chat.session_id).unlink, missing_ok=True)
+
+
 @router.post("/batch-delete", response_model=dict)
 async def batch_delete_chats(
     chat_ids: list[str],
@@ -442,6 +451,7 @@ async def batch_delete_chats(
     chats = {chat.id: chat for chat in await mgr.list_chats(archived=None)}
     deleted = await mgr.delete_chats(chat_ids=chat_ids)
     if deleted:
+        await _remove_step_receipts(workspace, [chats[key] for key in chat_ids if key in chats])
         await CHECKPOINT_RUNTIME.delete_session_checkpoints(
             workspace,
             [
@@ -867,6 +877,7 @@ async def delete_chat(
             detail=f"Chat not found: {chat_id}",
         )
     if chat is not None:
+        await _remove_step_receipts(workspace, [chat])
         await CHECKPOINT_RUNTIME.delete_session_checkpoints(
             workspace,
             [(chat.session_id, chat.user_id, chat.channel)],

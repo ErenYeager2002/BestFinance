@@ -85,6 +85,11 @@ def _register_workspace_skill_entry(
             else dict(entry.get("config") or {})
         ),
         "metadata": metadata,
+        "tags": (
+            entry.get("tags")
+            if entry.get("tags") is not None
+            else metadata["tags"]
+        ),
         "requirements": metadata["requirements"],
         "updated_at": metadata["updated_at"],
     }
@@ -122,7 +127,9 @@ def _resolve_install_root(workspace_dir: Path, source_root: Path) -> Path:
         raise SkillsError(message="Workspace Skill root cannot be a symlink")
     skill_root.mkdir(parents=True, exist_ok=True)
     resolved_skill_root = resolve_existing_skill_path(skill_root)
-    if resolved_skill_root.parent != resolve_existing_skill_path(workspace_dir):
+    if resolved_skill_root.parent != resolve_existing_skill_path(
+        workspace_dir
+    ):
         raise SkillsError(message="Workspace Skill root is outside workspace")
     if resolved_skill_root.is_relative_to(source_root):
         raise SkillsError(
@@ -197,9 +204,11 @@ class SkillService:
             entry = manifest.get("skills", {}).get(skill_name, {})
             skill = read_skill_from_dir(
                 skill_root / skill_name,
-                "builtin"
-                if entry.get("source", "customized") == "builtin"
-                else "customized",
+                (
+                    "builtin"
+                    if entry.get("source", "customized") == "builtin"
+                    else "customized"
+                ),
             )
             if skill is not None:
                 skills.append(skill)
@@ -258,6 +267,18 @@ class SkillService:
         not be forwarded to this filesystem API.
         """
         source_root = _resolve_install_source(source_dir)
+        from .store import get_skill_pool_dir
+
+        if get_skill_pool_dir().is_symlink():
+            from .shared_import import import_workspace_directory
+
+            content = read_text_file_with_encoding_fallback(
+                source_root / "SKILL.md"
+            )
+            declared_name, _ = validate_skill_content(content)
+            name = normalize_skill_dir_name(target_name or declared_name)
+            return import_workspace_directory(self, source_root, name, enable)
+
         resolved_skill_root = _resolve_install_root(
             self.workspace_dir,
             source_root,
@@ -603,6 +624,14 @@ class SkillService:
         target_name: str | None = None,
         rename_map: dict[str, str] | None = None,
     ) -> dict[str, Any]:
+        from .store import get_skill_pool_dir
+
+        if get_skill_pool_dir().is_symlink():
+            from .shared_import import import_workspace_zip
+
+            return import_workspace_zip(
+                self, data, enable, target_name, rename_map
+            )
         skill_root = get_workspace_skills_dir(self.workspace_dir)
         skill_root.mkdir(parents=True, exist_ok=True)
         tmp_dir, found = extract_zip_skills(data)

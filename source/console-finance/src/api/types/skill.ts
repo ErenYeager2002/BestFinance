@@ -7,8 +7,11 @@ export type SkillSyncStatus =
 
 export interface SkillSpec {
   name: string;
+  display_name?: string;
   description?: string;
   version_text?: string;
+  content_revision?: string;
+  pool_revision?: string;
   source: string;
   enabled?: boolean;
   channels?: string[];
@@ -33,8 +36,11 @@ export interface SkillRequirements {
 
 export interface PoolSkillSpec {
   name: string;
+  display_name?: string;
   description?: string;
   version_text?: string;
+  content_revision?: string;
+  pool_revision?: string;
   source: string;
   external?: boolean;
   external_path?: string;
@@ -72,6 +78,7 @@ export interface WorkspaceSkillSummary {
 
 export interface BuiltinImportSpec {
   name: string;
+  display_name?: string;
   description?: string;
   version_text?: string;
   current_version_text?: string;

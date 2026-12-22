@@ -126,6 +126,14 @@ class OpenAIResponseModelCompat(OpenAIResponseModel):
             **merged,
         )
 
+    async def _parse_stream_response(self, start_datetime, response):
+        from .response_stream import CompleteResponseStream
+
+        async for chunk in super()._parse_stream_response(
+            start_datetime, CompleteResponseStream(response),
+        ):
+            yield chunk
+
     def _format_tools(
         self,
         tools: list[dict] | None,

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import mimetypes
 import os
 import shutil
@@ -129,6 +130,60 @@ def _read_roots() -> list[Path]:
     return sorted((path for path in roots if path.exists()), key=str)
 
 
+_VOUCHER_SKILL = "bid-payment-kingdee-import"
+
+
+def _checked_path(root: Path, path: Path) -> Path:
+    """The runtime is stopped. Never follow user-selected links on the host."""
+    if (".." in path.parts or not path.is_relative_to(root)
+            or path.is_symlink() or path.resolve() != path):
+        raise ProcessIsolationError("Unsafe Hub resource path")
+    return path
+
+
+def _voucher_mounts(working: Path, pool: Path | None) -> list[str]:
+    """Protect the pilot and all historical ledger locations in chat only.
+
+    The Hub still owns the host-side files. Mount directories, not individual
+    scripts or SQLite files, so replacements and new sidecars are protected.
+    """
+    profiles = working / "workspaces"
+    _checked_path(working, profiles).mkdir(exist_ok=True)
+    config = _checked_path(working, working / "config.json")
+    data = json.loads(config.read_text(encoding="utf-8")) if config.is_file() else {}
+    workspaces = {working}
+    for agent_id, ref in data.get("agents", {}).get("profiles", {}).items():
+        if not ref.get("enabled", True):
+            continue
+        workspace = Path(ref.get("workspace_dir") or profiles / agent_id)
+        workspace = _checked_path(working, working / workspace)
+        if workspace.is_dir():
+            workspaces.add(workspace)
+    # Cover existing standard workspaces even before config migration.
+    for workspace in profiles.iterdir():
+        if (not workspace.name.startswith(".") and not workspace.is_symlink()
+                and workspace.is_dir() and ((workspace / "skills").exists()
+                                           or (workspace / ".voucher-control").exists())):
+            workspaces.add(workspace)
+
+    protected = set()
+    for workspace in workspaces:
+        pilot = _checked_path(working, workspace / "skills" / _VOUCHER_SKILL)
+        if pilot.is_dir():
+            protected.add(pilot)
+    if pool is not None:
+        pilot = _checked_path(pool, pool / _VOUCHER_SKILL)
+        if pilot.is_dir():
+            protected.add(pilot)
+    for workspace in workspaces | {profiles}:
+        control = _checked_path(working, workspace / ".voucher-control")
+        # A missing ledger is a first-run case, not permission for chat to
+        # create a writable duplicate registry before the first Hub job.
+        control.mkdir(mode=0o700, exist_ok=True)
+        protected.add(control)
+    return [arg for path in sorted(protected) for arg in ("--ro-bind", str(path), str(path))]
+
+
 class LinuxBubblewrapIsolator(ProcessIsolator):
     """Use Linux namespaces and an allowlisted filesystem view."""
 
@@ -190,22 +245,42 @@ class LinuxBubblewrapIsolator(ProcessIsolator):
                 *command,
             ],
         )
-        if environment.get("QWENPAW_HUB_MANAGED") == "1":
-            import json
-
-            marker = record.working_dir / ".hub-resources.json"
+        managed = environment.get("QWENPAW_HUB_MANAGED")
+        working = record.working_dir.resolve()
+        if managed == "1":
+            marker = _checked_path(working, working / ".hub-resources.json")
             policy = json.loads(marker.read_text(encoding="utf-8"))
-            protected = [record.working_dir / "config.json", marker]
+            protected = [working / "config.json", marker]
             for agent_id in policy.get("agents", []):
-                workspace = record.working_dir / "workspaces" / agent_id
+                workspace = _checked_path(working / "workspaces", working / "workspaces" / agent_id)
                 protected.extend([workspace / "agent.json", workspace / "skill.json", workspace / "skills"])
             separator = args.index("--", 1)
             mounts = []
             for path in protected:
-                if not path.exists() or path.is_symlink() or not path.resolve().is_relative_to(runtime_root):
+                if not _checked_path(working, path).exists():
                     raise ProcessIsolationError("Managed resource configuration is incomplete")
                 mounts.extend(["--ro-bind", str(path), str(path)])
             args[separator:separator] = mounts
+        # Only the Hub-created administrator pool link authorizes this mount.
+        # No other user's workspace, secrets or files are exposed.
+        pool_link = working / "skill_pool"
+        shared_pool = runtime_root.parent.parent / "shared_skill_pool"
+        pool = None
+        if managed == "0" and pool_link.is_symlink():
+            if (shared_pool.is_symlink() or pool_link.resolve() != shared_pool
+                    or not shared_pool.is_dir()):
+                raise ProcessIsolationError("Invalid shared administrator skill pool")
+            separator = args.index("--", 1)
+            args[separator:separator] = ["--bind", str(shared_pool), str(shared_pool)]
+            pool = shared_pool
+        elif not pool_link.is_symlink() and pool_link.is_dir():
+            pool = pool_link
+        if managed in {"0", "1"} or environment.get("QWENPAW_HUB_RUNTIME_ID"):
+            if record.working_dir.is_symlink():
+                raise ProcessIsolationError("Unsafe Hub working directory")
+            # Nested read-only mounts must follow their parent writable bind.
+            separator = args.index("--", 1)
+            args[separator:separator] = _voucher_mounts(working, pool)
         self._probe(args, runtime_root, environment)
         return IsolatedLaunch(args, dict(environment))
 

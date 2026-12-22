@@ -143,6 +143,12 @@ class SlashCommandRegistry:
         ctx: "HookContext",
     ) -> "Msg | None":
         """Resolve and execute. Returns ``None`` if nothing matched."""
+        # Explicit natural requests such as “用应收合并技能处理本周的数据”.
+        # Leave ordinary messages and questions to normal conversation.
+        import re
+        named = re.fullmatch(r"\s*(?:请)?(?:使用|调用|用)\s*[「【]?([^\s「」【】,，。！？？]{1,64}?)[」】]?\s*(?:技能|[Ss]kill)[，,：:\s]*(.+)", raw_text or "", re.S)
+        if named and self._fallback is not None and not named[2].strip().endswith(("？", "?")):
+            return await self._fallback(f"/[{named[1]}] {named[2]}", ctx)
         match = self.resolve(raw_text)
         if match is not None:
             spec, args = match

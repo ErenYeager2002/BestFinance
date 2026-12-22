@@ -1,3 +1,4 @@
+import { getSkillDisplayName } from "@/utils/skill";
 import React, { useEffect, useState } from "react";
 import { Card, Button, Checkbox, Tooltip } from "@agentscope-ai/design";
 import {
@@ -218,7 +219,7 @@ export const SkillCard = React.memo(function SkillCard({
       <div className={styles.titleRow}>
         <Tooltip title={skill.name}>
           <h3 className={styles.skillTitle}>
-            {skill.name}{" "}
+            {getSkillDisplayName(skill)}{" "}
             {isBuiltin ? (
               <span className={styles.builtinTag}>{t("skills.builtin")}</span>
             ) : (
@@ -231,7 +232,10 @@ export const SkillCard = React.memo(function SkillCard({
         </Tooltip>
       </div>
 
-      {skill.version_text && (
+      {skill.content_revision && (
+            <span title={skill.content_revision}>修订 {skill.content_revision.slice(0, 12)} {skill.pool_revision && (skill.pool_revision === skill.content_revision ? "· 与技能池一致" : "· 与技能池不同")}</span>
+          )}
+          {skill.version_text && (
         <div className={styles.metaInfoRow}>
           <span className={styles.metaInfoLabel}>{t("skillPool.version")}</span>
           <span className={styles.metaInfoValue}>{skill.version_text}</span>

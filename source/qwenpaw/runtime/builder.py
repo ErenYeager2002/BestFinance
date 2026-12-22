@@ -11,6 +11,7 @@ injects all dependencies into the agent constructor.
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterable
 
@@ -143,6 +144,8 @@ class AgentBuilder:
 
         # Final pass: cover workspace + extras + memory in one filter.
         tools = self.apply_subagent_tool_whitelist(tools, request_context)
+        if not os.environ.get("QWENPAW_HUB_RUNTIME_ID"):
+            tools = [t for t in tools if self._tool_name(t) != "run_finance_voucher"]
         tools.sort(key=self._tool_name)
 
         skills = await run_sync_io(
@@ -187,6 +190,9 @@ class AgentBuilder:
             if skill.name not in preloaded_skills
         ]
         ctx.extras["preloaded_skills"] = list(preloaded_skills.values())
+        ctx.extras["finance_voucher_available"] = any(
+            self._tool_name(t) == "run_finance_voucher" for t in tools
+        )
         return Toolkit(tools=tools, skills_or_loaders=viewer_skills)
 
     @staticmethod
@@ -579,6 +585,7 @@ class AgentBuilder:
                 "agent_config": agent_config,
                 "driver_prompt_hints": self._get_driver_prompt_hints(ctx),
                 "preloaded_skills": preloaded_skills,
+                "finance_voucher_available": ctx_extras.get("finance_voucher_available", False),
             },
         )
 

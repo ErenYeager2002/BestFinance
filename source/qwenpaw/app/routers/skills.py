@@ -18,7 +18,7 @@ from typing import Any
 
 from fastapi import APIRouter, Body, File, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 from qwenpaw.exceptions import (
     AppBaseException,
 )
@@ -47,6 +47,11 @@ from ...agents.skill_system.registry import (
     update_single_builtin,
 )
 from ...agents.skill_system.models import SkillRequirements
+from ...agents.skill_system.revision import skill_revision
+from ...agents.skill_system.store import read_skill_frontmatter_from_dir
+from ...agents.skill_system.display_names import (
+    ensure_display_name, get_display_name, save_display_name,
+)
 from ...agents.skill_system.store import (
     build_skill_metadata,
     default_workspace_manifest,
@@ -191,7 +196,25 @@ async def post_pool_automation_inbox(
     )
 
 
+async def _translate_installed_names(names=None, workspace_dir=None):
+    if workspace_dir is None:
+        entries = read_skill_pool_manifest().get("skills", {})
+        targets = [(name, resolve_pool_skill_dir(name)) for name in (names or entries)]
+    else:
+        targets = [(name, safe_skill_dir(get_workspace_skills_dir(workspace_dir), name)) for name in (names or [])]
+    semaphore = asyncio.Semaphore(3)
+    async def translate(name, directory):
+        if directory is not None:
+            async with semaphore:
+                await ensure_display_name(name, directory)
+    try:
+        await asyncio.wait_for(asyncio.gather(*(translate(n, d) for n, d in targets)), timeout=9)
+    except Exception:
+        logger.warning("Skill names may be retried later; installation is complete")
+
+
 async def _follow_auto_sync(skill_name: str | None = None) -> None:
+    await _translate_installed_names([skill_name] if skill_name else None)
     try:
         result = await asyncio.to_thread(
             run_pool_auto_sync,
@@ -249,7 +272,10 @@ class SkillSpec(BaseModel):
     """Workspace skill metadata returned by list endpoints."""
 
     name: str
+    display_name: str = ""
     description: str = ""
+    pool_revision: str = ""
+    content_revision: str = ""
     version_text: str = ""
     source: str
     emoji: str = ""
@@ -273,7 +299,9 @@ class PoolSkillSpec(BaseModel):
     """Skill-pool metadata returned by list endpoints."""
 
     name: str
+    display_name: str = ""
     description: str = ""
+    content_revision: str = ""
     version_text: str = ""
     source: str
     emoji: str = ""
@@ -316,6 +344,7 @@ class HubSkillSpec(BaseModel):
 
 class BuiltinImportSpec(BaseModel):
     name: str
+    display_name: str = ""
     description: str = ""
     version_text: str = ""
     current_version_text: str = ""
@@ -444,6 +473,7 @@ class HubInstallTask(BaseModel):
     result: dict[str, Any] | None = None
     created_at: float = Field(default_factory=time.time)
     updated_at: float = Field(default_factory=time.time)
+    _result_observed: bool = PrivateAttr(default=False)
 
 
 _hub_install_tasks: dict[str, HubInstallTask] = {}
@@ -558,7 +588,27 @@ async def _hub_task_set_status(
 async def _hub_task_get(task_id: str) -> HubInstallTask | None:
     async with _hub_install_lock:
         _hub_task_cleanup_locked()
-        return _hub_install_tasks.get(task_id)
+        task = _hub_install_tasks.get(task_id)
+        if task is not None and task.status in _HUB_INSTALL_TERMINAL_STATUSES:
+            task._result_observed = True
+        return task
+
+
+async def pending_hub_install_count() -> int:
+    """Keep this runtime alive until workers stop and clients read results.
+
+    Shared-pool imports can trigger Hub synchronization on the next request.
+    A finished but unread task still needs its in-memory result preserved.
+    Abandoned results expire under the existing task retention policy.
+    """
+    async with _hub_install_lock:
+        _hub_task_cleanup_locked()
+        return sum(
+            task_id in _hub_install_runtime_tasks
+            or task.status not in _HUB_INSTALL_TERMINAL_STATUSES
+            or not task._result_observed
+            for task_id, task in _hub_install_tasks.items()
+        )
 
 
 def _hub_task_cleanup_locked(*, now: float | None = None) -> None:
@@ -648,6 +698,7 @@ async def _run_hub_install_task(
             cancel_checker=cancel_event.is_set,
         )
         imported_skill_name = result.name
+        await _translate_installed_names([result.name], workspace_dir)
         if cancel_event.is_set():
             _cleanup_imported_skill(workspace_dir, result.name)
             await _hub_task_set_status(
@@ -716,6 +767,16 @@ async def _run_hub_install_task(
         await _hub_task_finish_runtime(task_id)
 
 
+def _pool_revision(name: str) -> str:
+    directory = resolve_pool_skill_dir(name)
+    if directory:
+        try:
+            return skill_revision(directory)
+        except (OSError, ValueError):
+            logger.warning("Cannot identify pool revision for %s", name)
+    return ""
+
+
 def _build_workspace_skill_specs(workspace_dir: Path) -> list[SkillSpec]:
     manifest = read_skill_manifest(workspace_dir)
     entries = manifest.get("skills", {})
@@ -741,8 +802,11 @@ def _build_workspace_skill_specs(workspace_dir: Path) -> list[SkillSpec]:
             specs.append(
                 SkillSpec(
                     name=skill_name,
+                    display_name=get_display_name(skill_name, read_skill_frontmatter_from_dir(skill_dir, skill_name), entry=entry),
                     description=str(metadata.get("description", "") or ""),
                     version_text=metadata["version_text"],
+                    content_revision=skill_revision(skill_dir),
+                    pool_revision=_pool_revision(skill_name),
                     source=source,
                     emoji=str(metadata.get("emoji", "") or ""),
                     enabled=entry.get("enabled", False),
@@ -789,8 +853,10 @@ def _build_pool_skill_specs() -> list[PoolSkillSpec]:
             specs.append(
                 PoolSkillSpec(
                     name=skill_name,
+                    display_name=get_display_name(skill_name, read_skill_frontmatter_from_dir(skill_dir, skill_name), entry=entry),
                     description=str(metadata.get("description", "") or ""),
                     version_text=metadata["version_text"],
+                    content_revision=skill_revision(skill_dir),
                     source=source,
                     emoji=str(metadata.get("emoji", "") or ""),
                     external=is_external,
@@ -840,8 +906,10 @@ def _build_workspace_skill_detail(
     content, metadata = skill_data
     return SkillDetail(
         name=skill_name,
+        display_name=get_display_name(skill_name, read_skill_frontmatter_from_dir(skill_dir, skill_name), entry=entry),
         description=str(metadata.get("description", "") or ""),
         version_text=metadata["version_text"],
+        content_revision=skill_revision(skill_dir),
         requirements=SkillRequirements(**metadata["requirements"]),
         source=source,
         emoji=str(metadata.get("emoji", "") or ""),
@@ -883,8 +951,10 @@ def _build_pool_skill_detail(skill_name: str) -> PoolSkillDetail | None:
     automation = read_pool_skill_automation(entry)
     return PoolSkillDetail(
         name=skill_name,
+        display_name=get_display_name(skill_name, read_skill_frontmatter_from_dir(skill_dir, skill_name), entry=entry),
         description=str(metadata.get("description", "") or ""),
         version_text=metadata["version_text"],
+        content_revision=skill_revision(skill_dir),
         requirements=SkillRequirements(**metadata["requirements"]),
         source=source,
         emoji=str(metadata.get("emoji", "") or ""),
@@ -1053,7 +1123,7 @@ async def refresh_pool_skills() -> list[PoolSkillSpec]:
 @router.get("/pool/builtin-sources")
 async def list_pool_builtin_sources() -> list[BuiltinImportSpec]:
     return [
-        BuiltinImportSpec(**item) for item in list_builtin_import_candidates()
+        BuiltinImportSpec(**{**item, "display_name": get_display_name(item["name"])}) for item in list_builtin_import_candidates()
     ]
 
 
@@ -1069,12 +1139,12 @@ async def get_pool_builtin_notice() -> BuiltinUpdateNotice:
             for name in notice.get("actionable_skill_names", [])
             if str(name)
         ],
-        added=[BuiltinImportSpec(**item) for item in notice.get("added", [])],
+        added=[BuiltinImportSpec(**{**item, "display_name": get_display_name(item["name"])}) for item in notice.get("added", [])],
         missing=[
-            BuiltinImportSpec(**item) for item in notice.get("missing", [])
+            BuiltinImportSpec(**{**item, "display_name": get_display_name(item["name"])}) for item in notice.get("missing", [])
         ],
         updated=[
-            BuiltinImportSpec(**item) for item in notice.get("updated", [])
+            BuiltinImportSpec(**{**item, "display_name": get_display_name(item["name"])}) for item in notice.get("updated", [])
         ],
         removed=[
             BuiltinRemovedSpec(**item) for item in notice.get("removed", [])
@@ -1114,6 +1184,7 @@ async def create_skill(
         )
     if body.enable:
         schedule_agent_reload(request, workspace.agent_id)
+    await _translate_installed_names([created], workspace_dir)
     return {"created": True, "name": created}
 
 
@@ -1160,6 +1231,7 @@ async def upload_skill_zip(
         raise HTTPException(status_code=409, detail=result)
     if enable and result.get("count", 0) > 0:
         schedule_agent_reload(request, workspace.agent_id)
+    await _translate_installed_names(result.get("imported", []), workspace_dir)
     return result
 
 
@@ -1185,6 +1257,7 @@ async def create_pool_skill(body: CreateSkillRequest) -> dict[str, Any]:
                 "suggested_name": suggest_conflict_name(body.name),
             },
         )
+    await _translate_installed_names([created])
     return {"created": True, "name": created}
 
 
@@ -2021,3 +2094,34 @@ async def delete_skill_config_endpoint(
     if not updated:
         raise HTTPException(status_code=404, detail="Skill not found")
     return {"cleared": True}
+
+
+class SkillDisplayNameRequest(BaseModel):
+    display_name: str = Field(min_length=1, max_length=32)
+
+
+async def _label_skill_dir(request: Request, skill_name: str):
+    directory = resolve_pool_skill_dir(skill_name)
+    if directory is None:
+        workspace = await _request_workspace_dir(request)
+        directory = safe_skill_dir(get_workspace_skills_dir(workspace), skill_name)
+    if not (directory / "SKILL.md").is_file():
+        raise HTTPException(404, "技能不存在")
+    return directory
+
+
+@router.put("/display-name/{skill_name}")
+async def update_skill_display_name(request: Request, skill_name: str, body: SkillDisplayNameRequest):
+    await _label_skill_dir(request, skill_name)
+    try:
+        value = save_display_name(skill_name, body.display_name)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"name": skill_name, "display_name": value}
+
+
+@router.post("/translate-name/{skill_name}")
+async def translate_skill_display_name(request: Request, skill_name: str):
+    directory = await _label_skill_dir(request, skill_name)
+    value = await ensure_display_name(skill_name, directory)
+    return {"name": skill_name, "display_name": value, "translated": value != skill_name}

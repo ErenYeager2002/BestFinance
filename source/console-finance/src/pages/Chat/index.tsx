@@ -114,7 +114,7 @@ import {
 } from "../../features/files-workspace/filesWorkspaceScope";
 import {
   filePathFromPreviewUrl,
-  parseInternalFileLink,
+  parseChatFileLink,
   rootForFileReference,
 } from "../../features/files-workspace/internalFileLinks";
 import type {
@@ -647,6 +647,7 @@ interface SessionInfo {
 }
 
 interface CommandSuggestion {
+  displayLabel?: string;
   command: string;
   value: string;
   description: string;
@@ -1319,13 +1320,15 @@ export default function ChatPage() {
       window.removeEventListener("qwenpaw:open-file-preview", openPreview);
   }, [dispatchFilesDrawer]);
 
+
+
   const handleInternalFileLink = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
       const element = event.target;
       if (!(element instanceof Element)) return;
       const anchor = element.closest<HTMLAnchorElement>("a[href]");
       if (!anchor) return;
-      const target = parseInternalFileLink(anchor.getAttribute("href") ?? "");
+      const target = parseChatFileLink(anchor.getAttribute("href") ?? "", chatApi.filePreviewUrl);
       if (!target) return;
       event.preventDefault();
       event.stopPropagation();
@@ -3124,6 +3127,7 @@ export default function ChatPage() {
       .sort((a, b) => a.name.localeCompare(b.name))
       .map((skill) => ({
         command: `/${skill.name}`,
+        displayLabel: skill.display_name || skill.name,
         value: skill.name,
         description: "",
       }));
@@ -3399,7 +3403,7 @@ export default function ChatPage() {
       ...loopSuggestions,
       ...skillSuggestions,
     ].map((item) => ({
-      label: renderSuggestionLabel(item.command, item.description),
+      label: renderSuggestionLabel(item.displayLabel || item.command, item.displayLabel ? item.command : item.description),
       value: item.value,
     }));
     const userMessageAnchorsConfig = {

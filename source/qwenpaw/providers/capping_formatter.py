@@ -41,7 +41,7 @@ from agentscope.formatter import (
 )
 
 from agentscope.formatter import OpenAIResponseFormatter
-from agentscope.message import Base64Source, URLSource
+from agentscope.message import Base64Source, DataBlock, Msg, TextBlock, ToolResultBlock, URLSource
 from pydantic import Field
 
 from ..utils.media_paths import local_media_path
@@ -141,6 +141,31 @@ class _CappingOpenAIFormatter(OpenAIChatFormatter, CappingFormatterMixin):
     """OpenAI formatter that caps oversized local image/audio media."""
 
     _qwenpaw_supports_reasoning_content_fallback: ClassVar[bool] = True
+
+    async def format(self, msgs: list[Msg]) -> list[dict[str, Any]]:
+        # Download cards belong to the chat UI. The model only needs the
+        # delivery receipt; keep original messages intact for replay and UI.
+        projected = []
+        for msg in msgs:
+            replacements = {}
+            for index, block in enumerate(msg.content):
+                if not (isinstance(block, ToolResultBlock)
+                        and block.name in {"send_file_to_user", "run_finance_voucher"}
+                        and isinstance(block.output, list)
+                        and any(isinstance(item, DataBlock) for item in block.output)):
+                    continue
+                output = [
+                    TextBlock(text=f"File delivery ({block.state}): {item.name or 'attachment'}")
+                    if isinstance(item, DataBlock) else item
+                    for item in block.output
+                ]
+                replacements[index] = block.model_copy(update={"output": output})
+            if replacements:
+                content = [replacements.get(i, block) for i, block in enumerate(msg.content)]
+                msg = msg.model_copy(update={"content": content})
+            projected.append(msg)
+        return await super().format(projected)
+
 
     def _format_image_source(
         self,

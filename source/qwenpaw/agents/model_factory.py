@@ -2147,6 +2147,9 @@ def create_model_and_formatter(
     agent_id: Optional[str] = None,
     model_slot_override: Any = None,
     agent_config: Any = None,
+    *,
+    stream_first_content_timeout: float | None = None,
+    stream_idle_timeout: float | None = None,
 ) -> Tuple[ChatModelBase, FormatterBase]:
     """Factory method to create model and formatter instances.
 
@@ -2164,6 +2167,9 @@ def create_model_and_formatter(
             only the first ``:`` is treated as the separator.
         agent_config: Optional config already loaded by an async caller.
             Synchronous callers may omit it to preserve legacy loading.
+        stream_first_content_timeout: Per-call primary stream watchdog override;
+            None preserves chat defaults and zero disables this watchdog.
+        stream_idle_timeout: Equivalent override after the first content chunk.
     Returns:
         Tuple of (model_instance, formatter_instance)
 
@@ -2246,6 +2252,8 @@ def create_model_and_formatter(
         wrapped_model,
         retry_config=settings.retry_config,
         rate_limit_config=settings.rate_limit_config,
+        stream_first_content_timeout=stream_first_content_timeout,
+        stream_idle_timeout=stream_idle_timeout,
     )
 
     wrapped_model = _apply_model_fallbacks(
@@ -2268,6 +2276,9 @@ async def create_model_and_formatter_async(
     agent_id: Optional[str] = None,
     model_slot_override: Any = None,
     agent_config: Any = None,
+    *,
+    stream_first_content_timeout: float | None = None,
+    stream_idle_timeout: float | None = None,
 ) -> Tuple[ChatModelBase, FormatterBase]:
     """Build a model and formatter without blocking the event loop."""
     return await run_sync_io(
@@ -2275,6 +2286,8 @@ async def create_model_and_formatter_async(
         agent_id=agent_id,
         model_slot_override=model_slot_override,
         agent_config=agent_config,
+        stream_first_content_timeout=stream_first_content_timeout,
+        stream_idle_timeout=stream_idle_timeout,
     )
 
 

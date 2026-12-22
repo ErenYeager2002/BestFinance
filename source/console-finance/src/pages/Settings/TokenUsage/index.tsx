@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { DatePicker, Tooltip } from "antd";
+import { DatePicker, Select, Tooltip } from "antd";
 import { Card } from "@agentscope-ai/design";
 import { Line } from "@ant-design/plots";
 import { useTranslation } from "react-i18next";
 import dayjs, { type Dayjs } from "dayjs";
 import { useTheme } from "../../../contexts/ThemeContext";
 import api from "../../../api";
-import type { TokenUsageRecord } from "../../../api/types/tokenUsage";
+import type { TokenUsageRecord, TokenUsageReport } from "../../../api/types/tokenUsage";
 import type { LlmToolDaily } from "../../../api/modules/agentStats";
 import { useAppMessage } from "../../../hooks/useAppMessage";
 import { PageHeader } from "@/components/PageHeader";
@@ -26,6 +26,7 @@ import { useModelTrendConfig } from "./hooks/useModelTrendConfig";
 import { useTokenTypeConfig } from "./hooks/useTokenTypeConfig";
 import { buildByDateRows } from "./tokenUsageRows";
 import styles from "./index.module.less";
+import { OfficialCostTable } from "./OfficialCostTable";
 
 function TokenUsagePage() {
   const { t } = useTranslation();
@@ -36,6 +37,10 @@ function TokenUsagePage() {
     () => new Map(agents.map((agent) => [agent.id, agent])),
     [agents],
   );
+  const viewerIdRef = useRef("");
+  const [report, setReport] = useState<TokenUsageReport | null>(null);
+  const [selectedUser, setSelectedUser] = useState("");
+  const ownScope = !selectedUser || selectedUser === viewerIdRef.current;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [records, setRecords] = useState<TokenUsageRecord[]>([]);
@@ -93,11 +98,21 @@ function TokenUsagePage() {
     const trendId = ++trendFetchIdRef.current;
     setLoading(true);
     setError(false);
-    void fetchTrend(trendId);
+    if (!selectedUser || selectedUser === viewerIdRef.current) {
+      void fetchTrend(trendId);
+    } else {
+      trendAbortRef.current?.abort();
+      setLlmToolDays(null);
+    }
     try {
-      const detailsData = await api.getTokenUsageDetails(dateRange);
+      const detailsData = await api.getTokenUsageReport({ ...dateRange, user_id: selectedUser || undefined });
       if (detailsId !== detailsFetchIdRef.current) return;
-      setRecords(detailsData);
+      viewerIdRef.current = detailsData.viewer_id;
+      setReport(detailsData);
+      setRecords(detailsData.records.map((row) => ({ ...row,
+        agent_id: selectedUser && selectedUser !== detailsData.viewer_id
+          ? `${row.username} / ${row.agent_id || t("tokenUsage.unattributed")}` : row.agent_id,
+      })));
     } catch (err) {
       console.error("Failed to load token usage:", err);
       if (detailsId !== detailsFetchIdRef.current) return;
@@ -109,7 +124,7 @@ function TokenUsagePage() {
         setLoading(false);
       }
     }
-  }, [dateRange, fetchTrend, message, t]);
+  }, [dateRange, fetchTrend, message, t, selectedUser]);
 
   useEffect(() => {
     fetchData();
@@ -228,6 +243,18 @@ function TokenUsagePage() {
 
       <div className={styles.content}>
         <div className={styles.toolbar}>
+          {report?.is_admin && (
+            <Select
+              aria-label="统计用户"
+              style={{ minWidth: 180 }}
+              value={selectedUser || report.viewer_id}
+              onChange={setSelectedUser}
+              options={[
+                { value: "all", label: "全部用户" },
+                ...report.users.map((user) => ({ value: user.user_id, label: user.username })),
+              ]}
+            />
+          )}
           <DatePicker.RangePicker
             value={[startDate, endDate]}
             onChange={handleDateChange}
@@ -249,6 +276,7 @@ function TokenUsagePage() {
           />
         ) : (
           <>
+            <OfficialCostTable records={report?.records ?? []} showUser={report?.is_admin ?? false} />
             {aggregatedData && (
               <SummaryCards
                 totalCalls={aggregatedData.total_calls}
@@ -268,7 +296,7 @@ function TokenUsagePage() {
           </>
         )}
 
-        <Card
+        {ownScope && <Card
           className={styles.chartCard}
           title={
             <Tooltip title={t("tokenUsage.llmAndToolTrendTooltip")}>
@@ -295,7 +323,7 @@ function TokenUsagePage() {
           ) : (
             <Line {...llmToolConfig} />
           )}
-        </Card>
+        </Card>}
 
         {!error &&
           (tablesEmpty ? (

@@ -422,6 +422,7 @@ export function useSkillPool() {
         setAutoSyncTargets(detail.auto_sync_targets ?? []);
         form.setFieldsValue({
           name: detail.name,
+          display_name: detail.display_name === detail.name ? "" : detail.display_name,
           content: detail.content,
           tags: detail.tags || [],
         });
@@ -917,6 +918,9 @@ export function useSkillPool() {
         await api.updatePoolSkillTags(result.name || skillName, newTags);
       }
       const finalName = result.name || skillName;
+      const displayName = values.display_name?.trim();
+      const labelChanged = Boolean(displayName && displayName !== activeSkill?.display_name);
+      if (labelChanged) await api.updateSkillDisplayName(finalName, displayName);
       const remainsBuiltin = Boolean(
         mode === "edit" &&
           activeSkill &&
@@ -943,7 +947,7 @@ export function useSkillPool() {
         );
         automationIssueCount = countAutomationAttentionItems(automationResult);
       }
-      if (result.mode === "noop" && !tagsChanged && !automationUpdate) {
+      if (result.mode === "noop" && !tagsChanged && !automationUpdate && !labelChanged) {
         closeDrawer();
         return;
       }

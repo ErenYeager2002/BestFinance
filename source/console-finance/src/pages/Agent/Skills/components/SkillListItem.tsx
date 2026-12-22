@@ -1,3 +1,4 @@
+import { getSkillDisplayName } from "@/utils/skill";
 import { Button, Checkbox, Switch } from "@agentscope-ai/design";
 import { useTranslation } from "react-i18next";
 import type { SkillSpec } from "../../../../api/types";
@@ -59,11 +60,14 @@ export function SkillListItem({
         </span>
         <div className={styles.listItemInfo}>
           <div className={styles.listItemHeader}>
-            <span className={styles.skillTitle}>{skill.name}</span>
+            <span className={styles.skillTitle}>{getSkillDisplayName(skill)}</span>
             <span className={styles.typeBadge}>
               {isBuiltin ? t("skills.builtin") : t("skills.custom")}
             </span>
-            {skill.version_text && (
+            {skill.content_revision && (
+            <span title={skill.content_revision}>修订 {skill.content_revision.slice(0, 12)} {skill.pool_revision && (skill.pool_revision === skill.content_revision ? "· 与技能池一致" : "· 与技能池不同")}</span>
+          )}
+          {skill.version_text && (
               <span className={styles.typeBadge}>
                 {t("skillPool.version")}: {skill.version_text}
               </span>

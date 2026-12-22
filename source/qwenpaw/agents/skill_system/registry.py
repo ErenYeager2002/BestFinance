@@ -1140,6 +1140,7 @@ def reconcile_workspace_manifest(workspace_dir: Path) -> dict[str, Any]:
                     "preload": existing.get("preload") is True,
                     "source": source,
                     "metadata": metadata,
+                    "tags": metadata["tags"],
                     "requirements": metadata["requirements"],
                     "updated_at": metadata["updated_at"],
                 }
@@ -1265,6 +1266,7 @@ def check_skill_dependencies(
 def resolve_effective_skills(
     workspace_dir: Path,
     channel_name: str,
+    unavailable: dict[str, str] | None = None,
 ) -> list[str]:
     """Resolve enabled skills whose declared prerequisites are satisfied.
 
@@ -1283,12 +1285,18 @@ def resolve_effective_skills(
         if allowed_names is not None and skill_name not in allowed_names:
             continue
         if not entry.get("enabled", False):
+            if unavailable is not None:
+                unavailable[skill_name] = "技能未启用。"
             continue
         channels = entry.get("channels") or ["all"]
         if "all" not in channels and channel_name not in channels:
+            if unavailable is not None:
+                unavailable[skill_name] = "此技能未启用当前渠道。"
             continue
         skill_dir = skills_dir / skill_name
         if not skill_dir.exists():
+            if unavailable is not None:
+                unavailable[skill_name] = "工作区缺少技能安装目录。"
             continue
         try:
             # The manifest retains valid fields but not declaration errors.
@@ -1318,6 +1326,10 @@ def resolve_effective_skills(
             # Isolate inspection failures at the single-skill boundary.
             errors = [str(exc)]
         if errors:
+            if unavailable is not None:
+                # Only declared prerequisites are suitable for the end-user message.
+                reasons = [e for e in errors if e.startswith(("MCP server", "Environment variable not set:", "CLI binary not found on PATH:"))]
+                unavailable[skill_name] = "；".join(reasons) if reasons else "技能依赖或声明不完整，请检查安装。"
             logger.error(
                 "Skipping skill '%s' in workspace %s: %s",
                 single_line_log_value(skill_name),

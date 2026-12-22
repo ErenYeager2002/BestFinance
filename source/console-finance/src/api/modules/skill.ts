@@ -120,6 +120,21 @@ async function _uploadZip(
 }
 
 export const skillApi = {
+  updateSkillDisplayName: async (name: string, displayName: string) => {
+    const result = await request<{ name: string; display_name: string }>(
+      `/skills/display-name/${encodeURIComponent(name)}`,
+      { method: "PUT", body: JSON.stringify({ display_name: displayName }) },
+    );
+    invalidateSkillCache();
+    return result;
+  },
+  translateSkillDisplayName: async (name: string) => {
+    const result = await request<{ name: string; display_name: string; translated: boolean }>(
+      `/skills/translate-name/${encodeURIComponent(name)}`, { method: "POST" },
+    );
+    invalidateSkillCache();
+    return result;
+  },
   listSkills: async (agentId?: string) => {
     const cacheKey = `/skills${agentId ? `?agent=${agentId}` : ""}`;
     const cached = getCached<SkillSpec[]>(cacheKey);

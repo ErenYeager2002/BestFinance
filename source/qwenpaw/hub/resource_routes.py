@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import defaultdict
+from dataclasses import replace
 
 import httpx
 from fastapi import Depends, HTTPException
@@ -37,16 +38,12 @@ class ResourceController:
         service.before_start = self.prepare_before_start
 
     def begin_request(self, user):
-        if not user.is_admin:
-            if user.user_id in self.changing:
-                raise HTTPException(409, "管理员正在更新分配，请稍后重试")
-            self.inflight[user.user_id] += 1
+        if user.user_id in self.changing:
+            raise HTTPException(409, "管理员正在更新配置，请稍后重试")
+        self.inflight[user.user_id] += 1
 
     def end_request(self, user):
-        if not user.is_admin:
-            self.inflight[user.user_id] = max(
-                0, self.inflight[user.user_id] - 1
-            )
+        self.inflight[user.user_id] = max(0, self.inflight[user.user_id] - 1)
 
     async def close_response(self, user, upstream, client):
         try:
@@ -77,6 +74,18 @@ class ResourceController:
         if user is None:
             raise AssignmentError("运行环境没有有效用户")
         if user.is_admin:
+            from .shared_skills import needs_sync, synchronize, SharedSkillSyncBusy
+
+            pool = self.service.root_dir / "shared_skill_pool"
+            if needs_sync(record.working_dir, pool):
+                if record.state in {
+                    RuntimeState.RUNNING,
+                    RuntimeState.STARTING,
+                }:
+                    raise AssignmentError(
+                        "共享技能待更新，请在空闲时重启运行环境"
+                    )
+                synchronize(record.working_dir, pool)
             return
         catalog = self.store.catalog()
         value = self.effective(self.store.get(user.user_id), catalog)
@@ -116,8 +125,7 @@ class ResourceController:
             for aid, ref in (
                 config.get("agents", {}).get("profiles", {}).items()
             ):
-                if not ref.get("enabled", True):
-                    continue
+                # Disabled agents also report runtime-wide background imports.
                 try:
                     response = await client.get(
                         f"http://127.0.0.1:{record.port}/api/agents/{aid}/agent-status",
@@ -131,6 +139,8 @@ class ResourceController:
                     ) from exc
                 if (
                     status.get("running_task_count", 0)
+                    or status.get("running_tool_call_count", 0)
+                    or status.get("pending_skill_install_count", 0)
                     or status.get("status") == "running"
                 ):
                     raise HTTPException(
@@ -138,8 +148,62 @@ class ResourceController:
                     )
 
     async def prepare(self, user, record):
+        if hasattr(self, "finance"):
+            record = await self.finance.prepare(user, record)
         if user.is_admin:
-            return record
+            from .shared_skills import needs_sync, synchronize, SharedSkillSyncBusy
+
+            pool = self.service.root_dir / "shared_skill_pool"
+            async with self.locks[user.user_id]:
+                if not await run_in_threadpool(
+                    needs_sync, record.working_dir, pool
+                ):
+                    return record
+                try:
+                    await self.assert_idle(record)
+                except HTTPException as exc:
+                    if exc.status_code == 409:
+                        return record
+                    raise
+                running = record.state is RuntimeState.RUNNING
+                prior_desired_state = record.desired_state
+                if running:
+                    record = await self.service.execute(
+                        "stop", record.runtime_id
+                    )
+
+                def update_stopped(current):
+                    if current.state in {
+                        RuntimeState.RUNNING,
+                        RuntimeState.STARTING,
+                    }:
+                        raise AssignmentError(
+                            "运行环境已启动，本次未更新共享技能"
+                        )
+                    synchronize(current.working_dir, pool)
+
+                try:
+                    await run_in_threadpool(
+                        self.service.synchronize_stopped_runtime,
+                        record.runtime_id,
+                        update_stopped,
+                    )
+                except (SharedSkillSyncBusy, OSError) as exc:
+                    # Retain startup intent; a failed refresh is not an admin stop.
+                    if running:
+                        current = self.service.get(record.runtime_id)
+                        self.service.registry.save(replace(
+                            current, desired_state=prior_desired_state,
+                            state=RuntimeState.FAILED, last_error=str(exc),
+                        ))
+                    raise HTTPException(
+                        503, "技能同步暂未完成，请稍后重试；本次消息尚未提交模型"
+                    ) from exc
+                if running:
+                    record = await self.service.execute(
+                        "start", record.runtime_id
+                    )
+                return record
         async with self.locks[user.user_id]:
             catalog = await run_in_threadpool(self.store.catalog)
             value = self.effective(
@@ -181,6 +245,16 @@ class ResourceController:
     def install(
         self, app, require_user, require_admin, personal_runtime, record_audit
     ):
+        from .token_cost import install_token_usage_routes
+
+        install_token_usage_routes(
+            app,
+            require_user,
+            self.service.registry,
+            self.auth,
+            self.service.root_dir / "official-pricing",
+        )
+
         @app.get("/api/hub/me/resources")
         async def my_resources(user=Depends(require_user)):
             return {

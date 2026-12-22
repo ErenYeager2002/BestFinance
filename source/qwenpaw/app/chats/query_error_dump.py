@@ -77,6 +77,9 @@ def write_query_error_dump(
             "trace": trace_str,
             "exception_type": type(exc).__name__,
             "exception_message": str(exc),
+            "response_diagnostics": _safe_json_serialize(
+                getattr(exc, "response_diagnostics", None),
+            ),
             "request_info": request_info,
             "request": request_full,
             "agent_state": agent_state,

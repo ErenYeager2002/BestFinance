@@ -130,3 +130,15 @@ describe("useSkillFilter", () => {
     expect(result.current.filteredSkills).toEqual(mockSkills);
   });
 });
+
+
+it("searches Chinese labels and stable English identities with tags", () => {
+  const skills = [{name: "ar-hexiao-daily", display_name: "应收核销日清", tags: ["自定义"]}];
+  const {result} = renderHook(() => useSkillFilter(skills));
+  act(() => result.current.setSearchQuery("核销"));
+  expect(result.current.filteredSkills).toEqual(skills);
+  act(() => result.current.setSearchQuery("AR-HEXIAO"));
+  expect(result.current.filteredSkills).toEqual(skills);
+  act(() => result.current.setSearchTags([tagFilter("办公文档")]));
+  expect(result.current.filteredSkills).toEqual([]);
+});

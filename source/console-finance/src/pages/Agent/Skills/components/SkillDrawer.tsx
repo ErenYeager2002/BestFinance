@@ -1,3 +1,4 @@
+import { SkillDisplayNameField } from "@/components/SkillDisplayNameField";
 import { useState, useEffect, useCallback, useRef } from "react";
 import {
   Drawer,
@@ -62,6 +63,7 @@ export const MAX_TAG_LENGTH = 16;
 
 export interface SkillDrawerFormValues {
   name: string;
+  display_name?: string;
   description?: string;
   content: string;
   enabled?: boolean;
@@ -136,6 +138,7 @@ export function SkillDrawer({
       setConfigText(JSON.stringify(editingSkill.config || {}, null, 2));
       form.setFieldsValue({
         name: editingSkill.name,
+        display_name: editingSkill.display_name === editingSkill.name ? "" : editingSkill.display_name,
         content: editingSkill.content,
         channels,
         preload: editingSkill.preload ?? false,
@@ -308,6 +311,8 @@ export function SkillDrawer({
               <Input />
             </Form.Item>
           )}
+
+          <SkillDisplayNameField skillName={editingSkill?.name} onTranslated={(value) => form.setFieldsValue({ display_name: value })} />
 
           <Form.Item
             name="content"

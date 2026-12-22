@@ -23,7 +23,10 @@ function message(
   return {
     id,
     type,
-    content: [],
+    content:
+      type === AgentScopeRuntimeMessageType.REASONING
+        ? [{ type: "text", text: "thinking" }]
+        : [],
     role: "assistant",
     status,
   } as never;

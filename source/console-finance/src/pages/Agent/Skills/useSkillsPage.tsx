@@ -318,6 +318,9 @@ export function useSkillsPage() {
           overwrite,
         });
         const sideUpdates: Promise<unknown>[] = [];
+        if (values.display_name?.trim() && values.display_name !== editingSkill?.display_name) {
+          sideUpdates.push(api.updateSkillDisplayName(result.name, values.display_name.trim()));
+        }
         const newChannels = values.channels || ["all"];
         if (
           JSON.stringify(newChannels) !==
@@ -391,6 +394,7 @@ export function useSkillsPage() {
       );
       if (result.success) {
         const actualName = result.name || submitName;
+        if (values.display_name?.trim()) await api.updateSkillDisplayName(actualName, values.display_name.trim());
         await Promise.all([
           api.updateSkillChannels(actualName, values.channels || ["all"]),
           ...(values.preload ? [api.updateSkillPreload(actualName, true)] : []),

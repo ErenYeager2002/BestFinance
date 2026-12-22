@@ -1,3 +1,4 @@
+import { SkillDisplayNameField } from "@/components/SkillDisplayNameField";
 import {
   Button,
   Drawer,
@@ -254,6 +255,8 @@ export function PoolSkillDrawer({
             >
               <Input placeholder={t("skillPool.skillNamePlaceholder")} />
             </Form.Item>
+
+            <SkillDisplayNameField skillName={activeSkill?.name} onTranslated={(value) => form.setFieldsValue({ display_name: value })} />
 
             <Form.Item
               name="content"

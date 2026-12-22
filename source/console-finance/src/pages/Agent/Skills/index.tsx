@@ -1,3 +1,4 @@
+import { getSkillDisplayName } from "@/utils/skill";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { PlusOutlined } from "@ant-design/icons";
@@ -290,7 +291,7 @@ function SkillsPage() {
                         {getSkillVisual(skill.name, skill.emoji)}
                       </span>
                       <span className={styles.disabledSkillGridName}>
-                        {skill.name}
+                        {getSkillDisplayName(skill)}
                       </span>
                       <span
                         className={styles.disabledSkillGridAction}
@@ -342,7 +343,7 @@ function SkillsPage() {
                 key={`${skill.provider_id}:${skill.source}:${skill.name}`}
                 className={styles.providerSkillCard}
                 onClick={() => setSelectedProviderSkill(skill)}
-                aria-label={`${t("common.view")}: ${skill.name}`}
+                aria-label={`${t("common.view")}: ${getSkillDisplayName(skill)}`}
               >
                 <div className={styles.providerSkillTop}>
                   <span className={styles.providerSkillIcon}>
@@ -358,7 +359,7 @@ function SkillsPage() {
                     {skill.enabled ? t("common.enabled") : t("common.disabled")}
                   </span>
                 </div>
-                <strong title={skill.name}>{skill.name}</strong>
+                <strong title={skill.name}>{getSkillDisplayName(skill)}</strong>
                 <p>{skill.description || t("skills.noDescription")}</p>
                 <div className={styles.providerSkillMeta}>
                   <span>{skill.provider_id}</span>

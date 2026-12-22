@@ -140,6 +140,15 @@ class ProtectedExecutionContractContributor(SyncPromptContributor):
     priority = 5
 
     def contribute_sync(self, ctx: "HookContext") -> str | None:
+        if (getattr(ctx, "extras", None) or {}).get("finance_voucher_available"):
+            return PROTECTED_EXECUTION_CONTRACT_PROMPT + """
+
+## 易快报录入金蝶模板
+
+用户要求把易快报的日常报销、差旅、对公付款或招投标单据制成金蝶凭证模板时，根据用户提供的公司、业务日期范围和种类直接调用 run_finance_voucher，单独调用以便交付附件，不放入批处理。仅咨询规则时不生成。北京本部全称为甲骨易（北京）语言科技股份有限公司。
+禁止另写或修改脚本、手工拼分录、修改制证结果、跳过查重或导入金蝶。只传本次用户指定的原始表。遇到缺少依据、权限不足或失败，按回执说明原因，禁止换工具绕过。
+任务仍在运行时仅用 job_id 续查，禁止重复提交。仅报告回执证实的成果，列明待核项。预览不等于正式制证。工具返回的附件已交付，勿重复发送。
+"""
         return PROTECTED_EXECUTION_CONTRACT_PROMPT
 
 

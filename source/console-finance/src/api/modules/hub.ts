@@ -75,6 +75,28 @@ export interface HubCredentialListParams extends HubListParams {
   scope?: string;
 }
 
+export interface FinanceIssue {
+  id: number;
+  job_id: string;
+  user_id: string;
+  username: string;
+  skill: string;
+  version: string;
+  kind: string;
+  message: string;
+  status: "open" | "resolved";
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FinanceRelease {
+  skill: string;
+  digest: string;
+  version: string;
+  active: boolean;
+  created_at: string;
+}
+
 export interface HubAuditEvent {
   event_id: string;
   actor_user_id: string;
@@ -340,6 +362,20 @@ export const hubApi = {
       { method: "DELETE" },
     ),
   getOverview: () => request<HubOverview>("/hub/admin/overview"),
+  getFinanceIssues: () =>
+    request<{ items: FinanceIssue[]; releases: FinanceRelease[] }>(
+      "/hub/admin/finance/issues",
+    ),
+  setFinanceIssueStatus: (id: number, status: FinanceIssue["status"]) =>
+    request<void>(`/hub/admin/finance/issues/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status }),
+    }),
+  activateFinanceRelease: (digest: string, expectedActiveDigest: string | null) =>
+    request<void>("/hub/admin/finance/releases/activate", {
+      method: "POST",
+      body: JSON.stringify({ digest, expected_active_digest: expectedActiveDigest }),
+    }),
   listAuditEvents: (params: HubListParams & { action?: string } = {}) =>
     request<HubPage<HubAuditEvent>>(listPath("/hub/admin/audit", params)),
 };

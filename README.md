@@ -10,9 +10,7 @@
 - **管理员管理**：用户管理、智能体创建与分配、Skill 导入与分配；用户使用已获授权的资源。
 - **智能体对话**：对接模型 API 和外部智能体，支持工具调用、会话流式输出与 Skill 执行。第三方服务仍需单独授权。
 - **模型接入**：包含 OpenAI 兼容接口及 DeepSeek、阶跃星辰等适配；具体模型可用性以服务商接口和平台验证结果为准。
-- **应收核销极速版**：独立 API 与 Worker 执行智云取数、核销判断、工作簿写入和回读校验；平台提供材料、日期进度、挂账与结果查看入口。
-
-聊天 Skill 与固定核销工具是两种执行入口。两者都有源码，不能仅因名称相同就假定其已安装版本、运行环境或发布状态一致。
+- **应收核销**：用户可在聊天中调用管理员分配的应收核销 Skill。
 
 ## 架构
 
@@ -22,14 +20,9 @@ flowchart TD
     Hub --> Runtime[个人运行环境 · 智能体对话]
     Runtime --> Model[模型 API / 第三方智能体]
     Runtime --> Skills[管理员分配的 Skills]
-    Hub -->|短期签名身份| AR[应收核销 API]
-    AR --> DB[(核销数据库)]
-    Worker[应收核销 Worker] --> DB
-    Worker --> Zhiyun[智云接口]
-    Worker --> Files[用户材料与任务结果]
 ```
 
-Hub 的账号与配置存储、个人会话/工作空间，以及核销数据库和材料分别管理。固定核销入口不依赖启动聊天智能体，也不调用已退役的旧平台登录页面。
+Hub 管理账号和配置，每位用户有独立的会话与工作空间。
 
 ## 目录
 
@@ -38,8 +31,6 @@ Hub 的账号与配置存储、个人会话/工作空间，以及核销数据库
 | `source/qwenpaw/` | Hub、运行环境、模型适配、智能体及工具接口 |
 | `source/qwenpawmail_mcp/` | 随后端一起提供的邮件 MCP 包 |
 | `source/console-finance/` | 唯一维护的前端源码：React、TypeScript、Vite |
-| `source/ar-fast/` | 核销 API、Worker、测试与固定业务引擎 |
-| `source/ar-fast/vendor/financial-core/` | 核销业务代码和数据库迁移 |
 | `source/finance-skills/` | 当前 Skill 源码快照，包含本次同步时的本地修改 |
 | `source/tests/` | Hub 与集成回归测试 |
 | `bin/build-console` | 当前 Ubuntu 部署使用的固定前端构建入口 |
@@ -49,7 +40,7 @@ Hub 的账号与配置存储、个人会话/工作空间，以及核销数据库
 
 ## 开发环境
 
-推荐 Ubuntu、Python 3.12、Node.js 22 和 npm。Hub 本地运行环境可能需要 Linux 沙箱依赖；Docker 运行模式需要单独配置 Docker 和镜像。正式核销部署使用独立 PostgreSQL，并需要可访问智云的网络及授权。
+推荐 Ubuntu、Python 3.12、Node.js 22 和 npm。Hub 本地运行环境可能需要 Linux 沙箱依赖；Docker 运行模式需要单独配置 Docker 和镜像。
 
 ```bash
 git clone https://github.com/ErenYeager2002/BestFinance.git
@@ -65,7 +56,7 @@ npm ci
 
 ### 前端开发与构建
 
-在 `source/console-finance` 中执行 `npm run dev` 启动 Vite。前端开发服务器不等于完整平台，仍需对应的 Hub 与核销服务。
+在 `source/console-finance` 中执行 `npm run dev` 启动 Vite。对话和管理功能还需要运行 Hub。
 
 当前生产构建由 `bin/build-console` 完成：指定页面回归、生产 TypeScript 检查、Vite 打包、样式验证、压缩和入口体积检查。脚本固定了现有 Ubuntu 路径与服务用户，在该部署机上由 `lee` 执行：
 
@@ -93,17 +84,13 @@ runtime:
 
 通过本机入口完成首次管理员初始化，再配置模型连接、智能体、Skill 与用户分配。不要把未初始化的服务直接暴露到公网。公网访问由反向代理和部署配置负责。
 
-### 应收核销服务
-
-部署单位是整个 `source/ar-fast/`，不能遗漏 `vendor`。在独立 Python 环境中安装组件及 `vendor/runtime-dependencies.lock` 所需依赖，配置数据库、私有数据目录、Hub 签名密钥、智云网络与凭据。具体入口见 [组件说明](source/ar-fast/README.md) 和 [部署说明](docs/deployment.md)。
-
 仓库不包含业务工作簿、用户账号、模型密钥和智云凭据；仅克隆源码不会恢复现有平台的业务数据或授权。
 
 ## 验证与维护
 
 - 根据改动运行相关测试，不以源码同步替代业务验收。
 - 前端测试入口为 `npm run test:run -- <测试路径>`，正式构建使用上面的规范入口。
-- Python 测试目录为 `source/tests`、`source/ar-fast/tests` 及对应 Skill 的测试目录；使用隔离的测试数据目录。
+- Python 测试目录为 `source/tests` 及对应 Skill 的测试目录；使用隔离的测试数据目录。
 - 发布前检查活动财务任务、源码差异和回滚文件；发布后核对实际运行文件与公网静态资源。
 - 财务写入仍需写前校验、工作副本和回读校验；不要用重复提交任务来验证部署。
 

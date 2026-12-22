@@ -80,3 +80,7 @@ export const deriveInstalledFromLabel = (
   if (!installed_from) return "";
   return INSTALLED_FROM_LABELS[installed_from] ?? installed_from;
 };
+
+export function getSkillDisplayName(skill: { name: string; display_name?: string }): string {
+  return skill.display_name?.trim() || skill.name;
+}

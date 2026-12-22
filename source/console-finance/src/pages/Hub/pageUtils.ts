@@ -5,6 +5,8 @@ export type Section =
   | "runtimes"
   | "users"
   | "credentials"
+  | "finance"
+  | "financeIssues"
   | "audit"
   | "settings";
 

@@ -50,7 +50,6 @@ const BackupsPage = lazyImportWithRetry("../../pages/Settings/Backups");
 const AppCenterPage = lazyImportWithRetry("../../pages/AppCenter");
 const MarketplacePage = lazyImportWithRetry("../../pages/Market");
 const FilesPage = lazyImportWithRetry("../../pages/Files");
-const FinanceArFastPage = lazyImportWithRetry("../../pages/FinanceArFast");
 const SettingsCenterPage = lazyImportWithRetry("../../pages/SettingsCenter");
 
 /**
@@ -74,7 +73,6 @@ export const BUILTIN_ROUTES: Route[] = [
     component: SettingsCenterPage,
   },
   { id: "core.files", path: "/files", component: FilesPage },
-  { id: "core.ar-fast", path: "/ar-fast", component: FinanceArFastPage },
   { id: "core.channels", path: "/channels", component: ChannelsPage },
   { id: "core.sessions", path: "/sessions", component: SessionsPage },
   { id: "core.inbox", path: "/inbox", component: InboxPage },

@@ -119,6 +119,9 @@ class Runtime:
                     skip_agent = True
 
             if not skip_agent:
+                from .step_receipts import attach_step_receipts
+
+                await attach_step_receipts(ctx)
                 self._apply_context_injections(ctx)
                 # --- [fixed 3] execute agent ---
                 async for ev in envelope.emit_response_created():
@@ -131,11 +134,36 @@ class Runtime:
                     )
                     or "(empty)",
                 )
-                async for ev in executor.run(ctx.input_msgs):
-                    yield ev
+                from ..providers.retry_chat_model import StreamIdleTimeoutError
+                from .timeout_recovery import has_tool_result, resume_answer
+
+                from ..providers.stream_progress import guarded_console_stream
+
+                stream = executor.run(ctx.input_msgs)
+                if ctx.request.channel == "console":
+                    receipts = getattr(ctx.agent, "_step_receipts", None)
+                    stream = guarded_console_stream(
+                        stream,
+                        lambda: receipts.has_steps if receipts is not None else has_tool_result(envelope),
+                    )
+                try:
+                    async for ev in stream:
+                        yield ev
+                except Exception as exc:
+                    interrupted = isinstance(exc, StreamIdleTimeoutError) or getattr(exc, "console_model_stream_interrupted", False)
+                    if not interrupted or ctx.request.channel != "console" or not has_tool_result(envelope):
+                        raise
+                    await self._try_save_on_cancel(ctx)
+                    ctx.extras["_resuming_after_stream_timeout"] = True
+                    async for ev in resume_answer(ctx.agent, envelope):
+                        yield ev
+                    ctx.extras.pop("_resuming_after_stream_timeout", None)
 
             # --- [phase 6] POST_RESPONSE ---
             await hooks.run(Phase.POST_RESPONSE, ctx)
+            journal = getattr(ctx.agent, "_step_receipts", None)
+            if journal is not None:
+                await asyncio.to_thread(journal.finish)
 
             # Finalize envelope (complete message + response).
             async for ev in envelope.finalize():
@@ -197,6 +225,11 @@ class Runtime:
                 "_error_code",
                 e.__class__.__name__,
             )
+            if ctx.extras.get("_resuming_after_stream_timeout"):
+                err_text = "模型续答未完成，已保留本轮工具结果。 " + err_text
+            journal = getattr(ctx.agent, "_step_receipts", None)
+            if journal is not None and journal.has_steps:
+                err_text += f" 已保存步骤回执，可在本对话发送“恢复任务 {journal.task}”。"
             async for ev in envelope.error_envelope(
                 err_text,
                 err_code,

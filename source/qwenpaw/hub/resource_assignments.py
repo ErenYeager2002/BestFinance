@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import sqlite3
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -29,7 +30,7 @@ def read_json(path: Path, default: Any = None) -> Any:
 
 def write_json(path: Path, value: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + ".assignment-next")
+    temporary = path.with_name(path.name + "." + uuid.uuid4().hex + ".assignment-next")
     temporary.write_text(
         json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8"
     )
@@ -135,17 +136,25 @@ class ResourceAssignments:
                     ):
                         continue
                     item = manifest.get(directory.name, {})
+                    from ..agents.skill_system.display_names import get_display_name
+                    import frontmatter
+                    try:
+                        post = dict(frontmatter.loads((directory / "SKILL.md").read_text()).metadata)
+                    except Exception:
+                        post = {}
+                    label = get_display_name(directory.name, post, working_dir=working)
                     key = record.runtime_id + ":" + directory.name
                     skills[key] = {
                         "id": key,
                         "name": item.get("name") or directory.name,
+                        "display_name": label,
                         "directory": directory.name,
                         "description": str(item.get("description", ""))[:180],
                         "version": item.get("version", ""),
                         "owner": owner.username,
                         "runtime_id": record.runtime_id,
                         "_directory": directory,
-                        "_entry": item,
+                        "_entry": {**item, "display_name": label},
                     }
         return {"agents": agents, "skills": skills}
 
@@ -249,6 +258,7 @@ class ResourceAssignments:
             item = catalog["skills"].get(key)
             if item is None:
                 continue
+            digest.update(str(item.get("display_name", "")).encode())
             for path in sorted(item["_directory"].rglob("*")):
                 if path.is_file():
                     stat = path.stat()

@@ -88,7 +88,7 @@ def _background_task_cancel_error(
             "message": f"Task timed out after {timeout_seconds}s",
             "code": "timeout",
         }
-    return {"message": "Task cancelled"}
+    return {"code": "cancelled", "message": "Task cancelled"}
 
 
 def _safe_filename(name: str) -> str:
@@ -731,6 +731,40 @@ def _parse_sse_payload(line: str) -> Optional[Dict[str, Any]]:
     return None
 
 
+def _terminal_chat_result(event: dict, session_id: str) -> dict | None:
+    """Select an explicit terminal event. Heartbeats and usage cannot replace it."""
+    if event.get("type") == "rate_limited":
+        return {
+            "status": "failed",
+            "session_id": session_id,
+            "error": {"code": "rate_limited", "message": str(event.get("error") or "模型配额已达上限")},
+            "alternatives": event.get("alternatives", []),
+        }
+    if event.get("object") != "response" or event.get("status") not in {"completed", "failed", "cancelled"}:
+        return None
+    result = dict(event, session_id=session_id)
+    outputs = result.get("output") or []
+    has_reply = any(
+        isinstance(message, dict) and (
+            message.get("type") == "mcp_approval_request" or
+            (message.get("type") == "message" and any(
+                isinstance(part, dict) and (
+                    bool(str(part.get("text") or part.get("refusal") or "").strip())
+                    or part.get("type") in {"image", "audio", "video", "file", "data"}
+                )
+                for part in message.get("content") or []
+            ))
+        )
+        for message in outputs
+    )
+    if result["status"] == "completed" and (result.get("error") or not has_reply):
+        result["status"] = "failed"
+        result["error"] = result.get("error") or {
+            "code": "empty_response", "message": "未收到有效任务结果，执行中断",
+        }
+    return result
+
+
 async def _finalize_background_fork(
     project_dir: str,
     branch: str,
@@ -922,8 +956,10 @@ async def post_console_chat_task(
         try:
             async for sse_line in tracker.stream_from_queue(queue, chat.id):
                 parsed = _parse_sse_payload(sse_line)
-                if parsed and parsed.get("type") != "turn_usage":
-                    last_response = parsed
+                if isinstance(parsed, dict):
+                    terminal = _terminal_chat_result(parsed, session_id)
+                    if terminal is not None:
+                        last_response = terminal
 
             # ``stream_from_queue`` intentionally consumes cancellation so an
             # aborted SSE client does not leak it.  This background consumer,
@@ -937,6 +973,22 @@ async def post_console_chat_task(
                 raise asyncio.CancelledError
             if producer_error is not None:
                 raise producer_error
+
+            if last_response is None:
+                last_response = {
+                    "session_id": session_id, "status": "failed",
+                    "error": {"code": "interrupted", "message": "任务流中断，未收到结束事件"},
+                }
+            if last_response["status"] != "completed":
+                bg.status = "finished"
+                bg.finished_at = time.time()
+                bg.result = last_response
+                await _mark_background_fork_failed(
+                    fork_project_dir, fork_worktree_branch, scope_id=fork_scope_id,
+                    reason=str(last_response.get("error") or last_response["status"]),
+                    context="terminal event",
+                )
+                return
 
             # Fork subagents: commit dirty worktree so branch tips are
             # mergeable before exposing a completed task result.
@@ -983,7 +1035,7 @@ async def post_console_chat_task(
             bg.status = "finished"
             bg.finished_at = time.time()
             bg.result = {
-                "status": "failed",
+                "status": "failed" if timed_out else "cancelled",
                 "error": cancel_error,
             }
             # In-flight Git finalize is detached bookkeeping; do not race
@@ -1015,18 +1067,7 @@ async def post_console_chat_task(
 
         bg.status = "finished"
         bg.finished_at = time.time()
-        if last_response is not None:
-            bg.result = {
-                "status": "completed",
-                "session_id": session_id,
-                **last_response,
-            }
-        else:
-            bg.result = {
-                "status": "completed",
-                "session_id": session_id,
-                "output": [],
-            }
+        bg.result = last_response
 
     atask = asyncio.create_task(_run())
     bg.asyncio_task = atask

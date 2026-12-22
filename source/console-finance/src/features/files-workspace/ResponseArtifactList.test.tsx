@@ -210,3 +210,45 @@ describe("ResponseArtifactList", () => {
     expect(container).toBeEmptyDOMElement();
   });
 });
+
+vi.mock("./ChatFileLink", () => ({ ChatFileLink: ({ children }: { children: React.ReactNode }) => <button>{children}</button> }));
+
+function deliveredFile(state = "success") {
+  return { type: "tool_call_output", content: [{ data: {
+    name: "send_file_to_user", state,
+    output: JSON.stringify([{ type: "data", name: "交付结果.xlsx", source: { type: "url", url: "file:///home/work/交付结果.xlsx" } }]),
+  } }] };
+}
+it("shows delivered files outside steps even without a final Markdown link, deduplicated", () => {
+  render(<ResponseArtifactList messages={[deliveredFile(), deliveredFile()]} />);
+  expect(screen.getAllByText("交付结果.xlsx")).toHaveLength(1);
+});
+it("does not promote a failed delivery into results", () => {
+  const { container } = render(<ResponseArtifactList messages={[deliveredFile("error")]} />);
+  expect(container).toBeEmptyDOMElement();
+});
+
+it("shows delivered attachments after live call/result merging", () => {
+  const result = deliveredFile();
+  const output = result.content[0].data;
+  const messages = AgentScopeRuntimeResponseBuilder.mergeToolMessages([
+    { id: "send", type: "tool_call", content: [{ data: { name: output.name, call_id: "send", arguments: "{}" } }] },
+    { id: "sent", type: "tool_call_output", content: [{ data: { call_id: "send", state: output.state, output: output.output } }] },
+  ] as never);
+  render(<ResponseArtifactList messages={messages} />);
+  expect(screen.getByText("交付结果.xlsx")).toBeInTheDocument();
+});
+
+it("shows a Hub voucher receipt after merging, without a separate send_file call", () => {
+  const url = "file:///__bestfinance_delivered__/" + "d".repeat(64) + "/" + encodeURIComponent("凭证.xlsx");
+  const output = JSON.stringify([
+    { type: "data", name: "凭证.xlsx", source: { type: "url", url } },
+    { type: "text", text: '{"status":"completed"}' },
+  ]);
+  const messages = AgentScopeRuntimeResponseBuilder.mergeToolMessages([
+    { id: "start", type: "tool_call", content: [{ data: { name: "run_finance_voucher", call_id: "job", arguments: "{}" } }] },
+    { id: "done", type: "tool_call_output", content: [{ data: { call_id: "job", state: "success", output } }] },
+  ] as never);
+  render(<ResponseArtifactList messages={messages} />);
+  expect(screen.getByText("凭证.xlsx")).toBeInTheDocument();
+});

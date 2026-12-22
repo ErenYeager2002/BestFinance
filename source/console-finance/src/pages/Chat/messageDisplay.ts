@@ -128,7 +128,9 @@ export function countCollapsedSteps(
   messages: IAgentScopeRuntimeMessage[],
 ): number {
   return messages.filter(
-    (message) => message.type !== AgentScopeRuntimeMessageType.MESSAGE,
+    (message) =>
+      message.type !== AgentScopeRuntimeMessageType.MESSAGE &&
+      !isEmptyCompletedThinking(message),
   ).length;
 }
 
@@ -137,6 +139,7 @@ export function groupResponseMessages(
   messages: IAgentScopeRuntimeMessage[],
   mode: ResponseMessageDisplayMode,
 ): ResponseMessageBlock[] {
+  messages = messages.filter((message) => !isEmptyCompletedThinking(message));
   if (mode === "all") {
     return messages
       .filter(
@@ -180,4 +183,44 @@ export function groupResponseMessages(
   });
   flushCollapsedRun();
   return blocks;
+}
+
+function isEmptyCompletedThinking(message: IAgentScopeRuntimeMessage): boolean {
+  return (
+    message.type === AgentScopeRuntimeMessageType.REASONING &&
+    message.status === AgentScopeRuntimeRunStatus.Completed &&
+    !(message.content || []).some(
+      (part) =>
+        "text" in part && typeof part.text === "string" && part.text.trim(),
+    )
+  );
+}
+
+export function hasEmptyCompletedResponse(
+  status: AgentScopeRuntimeRunStatus,
+  messages: IAgentScopeRuntimeMessage[],
+): boolean {
+  if (status !== AgentScopeRuntimeRunStatus.Completed) return false;
+  return !messages.some(
+    (message) =>
+      isAlwaysVisible(message) ||
+      (message.type === AgentScopeRuntimeMessageType.MESSAGE &&
+        (message.content || []).some((part) => {
+          if (
+            "text" in part &&
+            typeof part.text === "string" &&
+            part.text.trim()
+          )
+            return true;
+          if (
+            "refusal" in part &&
+            typeof part.refusal === "string" &&
+            part.refusal.trim()
+          )
+            return true;
+          return ["image", "audio", "video", "file", "data"].includes(
+            part.type,
+          );
+        })),
+  );
 }

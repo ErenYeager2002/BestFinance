@@ -31,6 +31,7 @@ class AgentStatus(BaseModel):
         description="Number of currently running tasks",
     )
     running_tool_call_count: int = Field(default=0, ge=0)
+    pending_skill_install_count: int = Field(default=0, ge=0)
     last_run_at: Optional[datetime] = Field(
         None,
         description="Timestamp when the last task started (UTC)",
@@ -91,11 +92,17 @@ async def get_agent_status(
         else 0
     )
 
+    # URL imports are background work shared by all agents in this runtime.
+    from .skills import pending_hub_install_count
+
+    pending_installs = await pending_hub_install_count()
+
     if not is_enabled:
         return AgentStatus(
             status="disabled",
             running_task_count=0,
             running_tool_call_count=running_tools,
+            pending_skill_install_count=pending_installs,
             last_run_at=None,
             last_finish_at=None,
         )
@@ -105,4 +112,5 @@ async def get_agent_status(
     workspace = await get_agent_for_request(request)
     status_dict = await workspace.task_tracker.get_global_status()
     status_dict["running_tool_call_count"] = running_tools
+    status_dict["pending_skill_install_count"] = pending_installs
     return AgentStatus(**status_dict)

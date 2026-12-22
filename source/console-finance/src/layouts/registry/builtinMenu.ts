@@ -55,14 +55,6 @@ const navLabel = (key: string, defaultValue?: string) => (): string =>
   i18next.t(key, defaultValue ?? key);
 
 export const BUILTIN_MENU: MenuItem[] = [
-  {
-    id: "core.ar-fast",
-    location: "primary.settings",
-    label: () => "应收核销极速版",
-    icon: SparkBarChartLine,
-    route: "core.ar-fast",
-    order: 5,
-  },
   // ── Agent-scoped (Sidebar Menu #1) ───────────────────────────────────────
   {
     id: "core.inbox",

@@ -1,3 +1,4 @@
+import { getSkillDisplayName } from "@/utils/skill";
 import { useEffect, useState } from "react";
 import { Button, Card, Checkbox, Tooltip } from "@agentscope-ai/design";
 import { SyncOutlined } from "@ant-design/icons";
@@ -132,7 +133,7 @@ export function PoolSkillCard({
       <div className={styles.titleRow}>
         <Tooltip title={skill.name}>
           <h3 className={styles.skillTitle}>
-            {skill.name}{" "}
+            {getSkillDisplayName(skill)}{" "}
             {isBuiltin ? (
               <span className={styles.builtinTag}>
                 {t("skillPool.builtin")}
@@ -149,7 +150,10 @@ export function PoolSkillCard({
         </Tooltip>
       </div>
 
-      {skill.version_text && (
+      {skill.content_revision && (
+            <span title={skill.content_revision}>修订 {skill.content_revision.slice(0, 12)}</span>
+          )}
+          {skill.version_text && (
         <div className={styles.metaInfoRow}>
           <span className={styles.metaInfoLabel}>{t("skillPool.version")}</span>
           <span className={styles.metaInfoValue}>{skill.version_text}</span>

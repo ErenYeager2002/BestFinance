@@ -1,3 +1,4 @@
+import { getSkillDisplayName } from "@/utils/skill";
 import { Button, Drawer } from "@agentscope-ai/design";
 import { LockKeyhole } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -38,7 +39,7 @@ export function ProviderSkillDrawer({
               <LockKeyhole size={20} />
             </span>
             <div>
-              <h2>{skill.name}</h2>
+              <h2>{getSkillDisplayName(skill)}</h2>
               <span className={styles.readOnlyBadge}>
                 {t("skills.readOnly")}
               </span>

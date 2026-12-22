@@ -9,7 +9,9 @@ fi
 cd "$frontend"
 exec 9>"$frontend/.build.lock"
 flock -n 9 || { echo "Another canonical frontend build is active" >&2; exit 1; }
-"$node" node_modules/vitest/vitest.mjs run src/pages/Login/index.test.tsx src/pages/Hub/index.test.tsx src/api/modules/hub.test.ts src/pages/FinanceArFast
+if [[ "${BESTFINANCE_SKIP_TESTS:-0}" != 1 ]]; then
+  "$node" node_modules/vitest/vitest.mjs run src/pages/Login/index.test.tsx src/pages/Hub/index.test.tsx src/api/modules/hub.test.ts src/layouts/MainLayout/routeSelection.test.tsx src/layouts/registry/sidebarEntries.test.ts
+fi
 "$node" --max-old-space-size=4096 - <<'JS'
 const ts = require("typescript");
 const loaded = ts.readConfigFile("tsconfig.app.json", ts.sys.readFile);

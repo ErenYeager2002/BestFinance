@@ -46,6 +46,9 @@ vi.mock("../../api/modules/hub", async () => {
       me: vi.fn(),
       getHealth: vi.fn(),
       getOverview: vi.fn(),
+      getFinanceIssues: vi.fn(),
+      setFinanceIssueStatus: vi.fn(),
+      activateFinanceRelease: vi.fn(),
       getSettings: vi.fn(),
       getDockerImages: vi.fn(),
       listDockerImagePulls: vi.fn(),
@@ -117,6 +120,8 @@ describe("HubPage", () => {
       "hub.navigation.runtimes",
       "hub.navigation.users",
       "hub.navigation.credentials",
+      "财务配置中心",
+      "财务技能问题",
       "hub.navigation.audit",
       "hub.navigation.settings",
     ]);
@@ -147,6 +152,35 @@ describe("HubPage", () => {
       within(dialog).getByRole("button", { name: "common.cancel" }),
     );
     expect(hubApi.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it("triages finance issues and confirms the exact release before switching", async () => {
+    const release = { skill: "voucher", created_at: "2026-12-21T10:00:00Z" };
+    vi.mocked(hubApi.getFinanceIssues).mockResolvedValue({
+      items: [{
+        ...release, id: 10, job_id: "job1", user_id: "u1", username: "出纳",
+        status: "open", version: "v2", kind: "validation", message: "费用未合并",
+        updated_at: release.created_at,
+      }],
+      releases: [
+        { ...release, version: "v2", digest: "a".repeat(64), active: true },
+        { ...release, version: "v1", digest: "b".repeat(64), active: false },
+      ],
+    });
+    renderHubPage();
+    fireEvent.click(await screen.findByRole("button", { name: "财务技能问题" }));
+    expect(await screen.findByText("费用未合并")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "标记已解决" }));
+    await waitFor(() => expect(hubApi.setFinanceIssueStatus).toHaveBeenCalledWith(10, "resolved"));
+    fireEvent.click(screen.getByRole("tab", { name: "版本管理" }));
+    fireEvent.click(await screen.findByRole("button", { name: "切换至此版" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("b".repeat(64))).toBeInTheDocument();
+    expect(hubApi.activateFinanceRelease).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认切换" }));
+    await waitFor(() => expect(hubApi.activateFinanceRelease).toHaveBeenCalledWith(
+      "b".repeat(64), "a".repeat(64),
+    ));
   });
 
   it("deletes only the selected account and refreshes its list after exact confirmation", async () => {
@@ -302,6 +336,7 @@ describe("HubPage", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("hub.runtimes.unavailableUserDescription");
     expect(alert).not.toHaveTextContent("/var/run/docker.sock");
+    expect(screen.queryByRole("button", { name: "财务技能问题" })).not.toBeInTheDocument();
     expect(alert).not.toHaveTextContent('"provisioner":"local"');
   });
 

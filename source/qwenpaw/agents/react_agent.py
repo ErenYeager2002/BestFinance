@@ -806,6 +806,14 @@ class QwenPawAgent(CodingModeMixin, Agent):
             name,
         )
 
+    async def _acting_impl(self, tool_call):
+        # After SDK permission checks; the coordinator also uses this path for offloaded tools.
+        raw = super()._acting_impl
+        receipts = getattr(self, "_step_receipts", None)
+        stream = receipts.acting(tool_call, raw) if receipts else raw(tool_call)
+        async for item in stream:
+            yield item
+
     async def _execute_tool_call(
         self,
         tool_call: Any,
@@ -840,6 +848,8 @@ class QwenPawAgent(CodingModeMixin, Agent):
 
         # agentscope drops ChatResponse.metadata during event conversion;
         # collect model-fallback transparency data out-of-band instead.
+        from .empty_response import recover_empty_reasoning
+
         fallback_sink = install_fallback_notice_sink()
 
         # ── Inject background-tool results before each reasoning step ──
@@ -944,7 +954,9 @@ class QwenPawAgent(CodingModeMixin, Agent):
                     )
 
         try:
-            async for evt in super()._reasoning(tool_choice=tool_choice):
+            async for evt in recover_empty_reasoning(
+                self, super()._reasoning, tool_choice=tool_choice,
+            ):
                 acknowledge_seen_inputs(evt)
                 if isinstance(evt, Msg):
                     final_msg = evt
@@ -993,8 +1005,8 @@ class QwenPawAgent(CodingModeMixin, Agent):
                     self._strip_media_blocks_from_memory()
 
             try:
-                async for evt in super()._reasoning(
-                    tool_choice=tool_choice,
+                async for evt in recover_empty_reasoning(
+                    self, super()._reasoning, tool_choice=tool_choice,
                 ):
                     acknowledge_seen_inputs(evt)
                     if isinstance(evt, Msg):

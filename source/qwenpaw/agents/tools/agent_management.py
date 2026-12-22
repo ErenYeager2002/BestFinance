@@ -529,6 +529,8 @@ def format_background_status_text(
                     session_id=task_result.get("session_id"),
                 ),
             )
+        elif task_status == "cancelled":
+            parts.append("Task cancelled.")
         elif task_status == "failed":
             error_info = task_result.get("error", {})
             error_msg = error_info.get("message", "Unknown error")

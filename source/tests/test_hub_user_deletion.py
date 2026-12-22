@@ -1,5 +1,7 @@
 import tempfile
 import asyncio
+import threading
+from unittest.mock import patch
 from dataclasses import replace
 import httpx
 import unittest
@@ -117,20 +119,12 @@ class UserDeletionHTTPTests(unittest.IsolatedAsyncioTestCase):
         (self.record.working_dir / "chat.txt").write_text("private chat")
         (self.record.backup_dir / "backup.txt").write_text("private backup")
         (self.other_record.working_dir / "chat.txt").write_text("other chat")
-        (self.root / "secrets/finance-engine.key").write_bytes(
-            b"test-finance-key-32bytes-or-longer"
-        )
-        self.finance_requests = []
-        self.finance_busy = False
-        self.finance_failed = False
-        self.fail_delete = False
+        self.upstream_requests = []
         self.running_tasks = 0
         self.running_tools = 0
-        self.slow_started = asyncio.Event()
-        self.slow_release = asyncio.Event()
 
         async def upstream(request):
-            self.finance_requests.append((request.method, request.url.path))
+            self.upstream_requests.append((request.method, request.url.path))
             if request.url.path == "/api/agents":
                 return httpx.Response(200, json={"agents": [{"id": "default"}]})
             if request.url.path == "/api/agents/default/agent-status":
@@ -142,19 +136,7 @@ class UserDeletionHTTPTests(unittest.IsolatedAsyncioTestCase):
                         "running_tool_call_count": self.running_tools,
                     },
                 )
-            if request.url.path == "/api/ar-fast/slow":
-                self.slow_started.set()
-                await self.slow_release.wait()
-                return httpx.Response(200, stream=httpx.ByteStream(b"{}"))
-            if self.fail_delete and request.method == "DELETE":
-                return httpx.Response(503, json={"detail": "synthetic cleanup failure"})
-            if self.finance_failed:
-                return httpx.Response(503, json={"detail": "核销服务暂不可用"})
-            if self.finance_busy:
-                return httpx.Response(
-                    409, json={"detail": "该用户还有未结束的核销任务"}
-                )
-            return httpx.Response(200, json={"ready": True, "deleted": True})
+            raise AssertionError(f"Unexpected upstream request {request.method} {request.url.path}")
 
         self.app = create_hub_app(
             service=self.service,
@@ -201,19 +183,9 @@ class UserDeletionHTTPTests(unittest.IsolatedAsyncioTestCase):
             409,
         )
         self.assertEqual((await self.delete(username="other")).status_code, 409)
-        self.assertEqual(self.finance_requests, [])
+        self.assertEqual(self.upstream_requests, [])
         self.assertTrue(self.record.working_dir.exists())
         self.assertTrue(self.auth.has_enabled_admin())
-
-    async def test_active_finance_task_rejects_deletion_without_disabling_user(
-        self,
-    ):
-        self.finance_busy = True
-        response = await self.delete()
-        self.assertEqual(response.status_code, 409, response.text)
-        self.assertFalse(self.auth.get_user(self.employee.user_id).disabled)
-        self.assertTrue(self.record.working_dir.exists())
-        self.assertFalse(any(method == "DELETE" for method, _ in self.finance_requests))
 
     async def test_failed_cleanup_is_explicit_and_can_be_retried(self):
         original = self.app.state.auth_service
@@ -222,17 +194,16 @@ class UserDeletionHTTPTests(unittest.IsolatedAsyncioTestCase):
             actor_user_id=self.admin.user_id,
             username="employee",
         )
-        self.finance_failed = True
-        response = await self.delete()
+        with patch("qwenpaw.hub.user_deletion.shutil.rmtree", side_effect=OSError):
+            response = await self.delete()
         self.assertEqual(response.status_code, 503, response.text)
         self.assertIsNotNone(self.auth.get_user(self.employee.user_id))
-        patch = await self.client.patch(
+        update = await self.client.patch(
             "/api/hub/admin/users/" + self.employee.user_id,
             headers=self.headers(self.admin),
             json={"disabled": False},
         )
-        self.assertEqual(patch.status_code, 409)
-        self.finance_failed = False
+        self.assertEqual(update.status_code, 409)
         self.assertEqual((await self.delete()).status_code, 204)
 
     async def test_personal_root_symlink_cannot_delete_another_user(self):
@@ -267,14 +238,23 @@ class UserDeletionHTTPTests(unittest.IsolatedAsyncioTestCase):
             "other private data",
         )
 
-    async def test_private_finance_purge_cannot_bypass_user_confirmation(self):
-        result = await self.client.delete(
-            "/api/ar-fast/administration/hub-users/" + self.employee.user_id,
-            headers=self.headers(self.admin),
-        )
-        self.assertEqual(result.status_code, 404, result.text)
-        self.assertEqual(self.finance_requests, [])
-        self.assertFalse(self.auth.get_user(self.employee.user_id).disabled)
+    async def test_retired_routes_do_not_start_or_proxy_to_a_runtime(self):
+        with patch.object(self.service, "list", side_effect=AssertionError):
+            for headers in ({}, self.headers(self.admin)):
+                for prefix in (
+                    "/ar-fast",
+                    "/console/ar-fast",
+                    "/api/ar-fast",
+                    "/internal/ar-review",
+                    "/api/internal/ar-review",
+                ):
+                    for suffix in ("", "/", "/one/two"):
+                        path = prefix + suffix
+                        for method in ("GET", "HEAD", "POST", "DELETE", "OPTIONS"):
+                            with self.subTest(path=path, method=method):
+                                result = await self.client.request(method, path, headers=headers)
+                                self.assertEqual(result.status_code, 410, result.text)
+        self.assertEqual(self.upstream_requests, [])
 
     async def test_user_deletion_cleans_previously_removed_runtime_storage(
         self,
@@ -294,17 +274,30 @@ class UserDeletionHTTPTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(retired.working_dir.parent.exists())
 
     async def test_inflight_user_request_prevents_deletion(self):
-        task = asyncio.create_task(
-            self.client.get("/api/ar-fast/slow", headers=self.headers(self.employee))
-        )
-        try:
-            await asyncio.wait_for(self.slow_started.wait(), 3)
-            result = await self.delete()
-            self.assertEqual(result.status_code, 409, result.text)
-            self.assertFalse(self.auth.get_user(self.employee.user_id).disabled)
-        finally:
-            self.slow_release.set()
-            await task
+        started = asyncio.Event()
+        release = threading.Event()
+        loop = asyncio.get_running_loop()
+        original = self.service.list_page
+
+        def slow_list(**kwargs):
+            loop.call_soon_threadsafe(started.set)
+            if not release.wait(5):
+                raise TimeoutError("runtime list request did not complete")
+            return original(**kwargs)
+
+        with patch.object(self.service, "list_page", slow_list):
+            task = asyncio.create_task(
+                self.client.get("/api/hub/runtimes", headers=self.headers(self.employee))
+            )
+            try:
+                await asyncio.wait_for(started.wait(), 3)
+                result = await self.delete()
+                self.assertEqual(result.status_code, 409, result.text)
+                self.assertFalse(self.auth.get_user(self.employee.user_id).disabled)
+            finally:
+                release.set()
+                response = await task
+        self.assertEqual(response.status_code, 200, response.text)
 
     async def test_idle_running_runtime_can_be_deleted(self):
         await self.service.execute("start", self.record.runtime_id)
@@ -329,8 +322,8 @@ class UserDeletionHTTPTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_mid_cleanup_failure_revokes_login_and_retries_safely(self):
         token = self.headers(self.employee)
-        self.fail_delete = True
-        failed = await self.delete()
+        with patch.object(self.auth, "delete_user", side_effect=OSError):
+            failed = await self.delete()
         self.assertEqual(failed.status_code, 503, failed.text)
         self.assertIn("账号已停用", failed.text)
         self.assertEqual(
@@ -345,7 +338,6 @@ class UserDeletionHTTPTests(unittest.IsolatedAsyncioTestCase):
             if user["user_id"] == self.employee.user_id
         )
         self.assertTrue(stored["metadata"]["deletion_pending"])
-        self.fail_delete = False
         self.assertEqual((await self.delete()).status_code, 204)
 
 

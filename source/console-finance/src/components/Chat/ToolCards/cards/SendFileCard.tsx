@@ -1,6 +1,7 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { Send } from "lucide-react";
+import { ChatFileLink } from "../../../../features/files-workspace/ChatFileLink";
 import type { ToolCallContent } from "../shared/types";
 import { ToolCardShell, MediaPreview } from "../shared";
 import { shortFileName, getMediaInfo } from "../shared/utils";
@@ -59,7 +60,11 @@ const SendFileCard: React.FC<SendFileCardProps> = ({
       title={title}
       defaultExpanded={Boolean(media)}
     >
-      {media && (
+      {media?.type === "file" ? (
+        <ChatFileLink href={filePathFromPreviewUrl(media.url) || media.url}>
+          {media.name || file}
+        </ChatFileLink>
+      ) : media && (
         <MediaPreview
           media={media}
           onFileOpen={

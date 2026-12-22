@@ -1,3 +1,4 @@
+import { getSkillDisplayName } from "@/utils/skill";
 import { useEffect, useMemo, useState } from "react";
 import { Button, Modal, Select, Tooltip } from "@agentscope-ai/design";
 import { CheckOutlined } from "@ant-design/icons";
@@ -151,7 +152,7 @@ export function BroadcastModal({
                   <div
                     className={`${styles.pickerCardTitle} ${styles.compactPickerTitle}`}
                   >
-                    {skill.name}
+                    {getSkillDisplayName(skill)}
                   </div>
                 </Tooltip>
               </div>

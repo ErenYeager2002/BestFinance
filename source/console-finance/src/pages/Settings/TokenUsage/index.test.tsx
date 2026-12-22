@@ -16,6 +16,7 @@ import React from "react";
 
 const apiMocks = vi.hoisted(() => ({
   getTokenUsageDetails: vi.fn(),
+  getTokenUsageReport: vi.fn(),
   getGlobalLlmToolTrend: vi.fn(),
 }));
 
@@ -142,9 +143,13 @@ vi.mock("antd", () => {
     });
   };
   const DatePicker = { RangePicker };
-  return { DatePicker, Tooltip };
+  const Select = ({ value, options, onChange }: any) => React.createElement("select", {
+    "aria-label": "统计用户", value, onChange: (e: any) => onChange(e.target.value),
+  }, options.map((o: any) => React.createElement("option", { key: o.value, value: o.value }, o.label)));
+  return { DatePicker, Tooltip, Select };
 });
 
+vi.mock("./OfficialCostTable", () => ({ OfficialCostTable: () => null }));
 import TokenUsagePage from "./index";
 
 function makeRecord(overrides: Record<string, unknown> = {}) {
@@ -173,6 +178,10 @@ function setupDefaultMocks() {
 
 describe("TokenUsagePage", () => {
   beforeEach(() => {
+  apiMocks.getTokenUsageReport.mockImplementation(async ({ user_id: _user, ...params }: any) => ({
+    viewer_id: "self", is_admin: false, users: [{ user_id: "self", username: "Me" }],
+    records: await apiMocks.getTokenUsageDetails(params),
+  }));
     vi.clearAllMocks();
     capturedProps.summary = null;
     capturedProps.tables = null;
@@ -352,5 +361,28 @@ describe("TokenUsagePage", () => {
     datePickerMock.onChange([null, null]);
     await new Promise((r) => setTimeout(r, 30));
     expect(apiMocks.getTokenUsageDetails.mock.calls.length).toBe(callsBefore);
+  });
+});
+
+describe("Token statistics user scope", () => {
+  beforeEach(() => {
+    apiMocks.getGlobalLlmToolTrend.mockResolvedValue([]);
+  });
+  it("does not offer another user's statistics to ordinary users", async () => {
+    apiMocks.getTokenUsageReport.mockResolvedValue({ viewer_id: "self", is_admin: false,
+      users: [{ user_id: "self", username: "Me" }], records: [] });
+    render(<TokenUsagePage />);
+    await waitFor(() => expect(screen.getByTestId("range-picker")).toBeInTheDocument());
+    expect(screen.queryByRole("combobox", { name: "统计用户" })).not.toBeInTheDocument();
+  });
+  it("lets admins select a user without mixing in their own activity trend", async () => {
+    apiMocks.getTokenUsageReport.mockResolvedValue({ viewer_id: "self", is_admin: true,
+      users: [{ user_id: "self", username: "Me" }, { user_id: "other", username: "Other" }], records: [] });
+    render(<TokenUsagePage />);
+    const selector = await screen.findByRole("combobox", { name: "统计用户" });
+    await userEvent.selectOptions(selector, "other");
+    await waitFor(() => expect(apiMocks.getTokenUsageReport).toHaveBeenLastCalledWith(expect.objectContaining({ user_id: "other" })));
+    await screen.findByRole("combobox", { name: "统计用户" });
+    expect(screen.queryByText("tokenUsage.llmAndToolTrend")).not.toBeInTheDocument();
   });
 });

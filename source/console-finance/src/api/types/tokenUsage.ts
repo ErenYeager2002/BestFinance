@@ -38,3 +38,25 @@ export interface TokenUsageSummary {
   by_model: Record<string, TokenUsageStats>;
   by_date: Record<string, TokenUsageStats>;
 }
+
+/** Only present when official rates and recorded billing dimensions are known. */
+export interface OfficialTokenCost {
+  amount: string;
+  currency: "CNY";
+  source_url: string;
+  checked_at: string;
+  basis: "current_official_reference";
+}
+
+export interface TokenUsageReportRecord extends TokenUsageRecord {
+  user_id: string;
+  username: string;
+  official_cost?: OfficialTokenCost;
+}
+
+export interface TokenUsageReport {
+  viewer_id: string;
+  is_admin: boolean;
+  users: Array<{ user_id: string; username: string }>;
+  records: TokenUsageReportRecord[];
+}
